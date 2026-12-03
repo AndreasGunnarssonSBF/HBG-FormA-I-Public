@@ -1,0 +1,59 @@
+# =============================================================================
+#  LOKAL stack för utveckling/test UTAN GPU.
+#  Kör: docker compose -f docker-compose.local.yml up --build
+#
+#  Skillnad mot produktions-compose:
+#   - 'vllm' ersätts av en mockad OpenAI-server (tools/mock_model) — ingen GPU.
+#   - Endast lokal modell (formai-coder) via litellm/config.local.yaml.
+#   - Portar exponeras lokalt (litellm:4000, policy:8000) för curl/test.
+#   - Ingen traefik/bolt/postgres — fokus på kedjan gateway -> modell + policy.
+#  ANVÄND ALDRIG denna fil i drift.
+# =============================================================================
+
+name: formai-local
+
+networks:
+  formai-net:
+    driver: bridge
+
+volumes:
+  projekt:
+
+services:
+
+  # ---- Mockad modell (ersätter vLLM lokalt) --------------------------------
+  vllm:
+    build: ./tools/mock_model
+    networks: [formai-net]
+    # OpenAI-kompatibelt API internt på :8000 (samma som riktiga vLLM)
+
+  # ---- LiteLLM-gateway ------------------------------------------------------
+  litellm:
+    image: ghcr.io/berriai/litellm:main-stable@sha256:ef798594ca3db8d81bad2e1439f536f49b71fe095ee9f20416f5e149b4e22035
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    environment:
+      LITELLM_MASTER_KEY: "sk-local-master"
+    volumes:
+      - ./litellm/config.local.yaml:/app/config.yaml:ro
+    ports:
+      - "4000:4000"
+    networks: [formai-net]
+    depends_on: [vllm]
+
+  # ---- Policy-tjänst (project.md-grind + MCP + klassning + mallar) ----------
+  policy:
+    build: ./policy
+    environment:
+      GATEWAY_BASE_URL: "http://litellm:4000/v1"
+      GATEWAY_API_KEY: "sk-local-master"
+      LLM_USER_SALT: "lokal-dev-salt"  # pseudonym i `user`; lokalt värde, aldrig samma som prod
+      IMAGE_MODEL: "formai-coder"        # mocken svarar på images oavsett modellnamn
+      PROJECTS_DIR: "/app/projekt"
+      CONFIG_DIR: "/app/config"
+    volumes:
+      - ./config:/app/config:ro
+      - projekt:/app/projekt
+    ports:
+      - "8000:8000"
+    networks: [formai-net]
+    depends_on: [litellm]

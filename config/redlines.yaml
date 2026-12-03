@@ -1,0 +1,161 @@
+# =============================================================================
+#  Röda linjer — det FormA(I) kategoriskt INTE bygger
+#  (Digital Ethics: röda linjer. Sammanfaller med EU AI Act artikel 5 +
+#   organisationens egna röda linjer.)
+#
+#  Hur det används:
+#   - redlines.py matchar en app-BESKRIVNING mot 'nyckelord' nedan (heuristik,
+#     samma stil som klassningens signal-detektion).
+#   - En träff BLOCKERAR (fail-closed) i deploy-grinden och flaggas tidigt i
+#     designfasen via MCP-verktyget check_redlines.
+#   - VIKTIGT: nyckelord är ett BACKSTOP/tidig varning, inte ett fullgott
+#     juridiskt avgörande. Slutlig bedömning görs av människa (plattformsteamet/juridik).
+#     Lägg till/justera nyckelord allteftersom — håll listan levande.
+#
+#  Versionera vid ändring (höj 'version' → syns i loggen/registret).
+# =============================================================================
+
+version: "1.0"
+
+# Standardläge: blockera vid träff. (Sätt 'enforce: false' för enbart varning.)
+enforce: true
+
+regler:
+  # ---- EU AI Act artikel 5 — förbjudna användningar ------------------------
+  - id: manipulation
+    namn: "Manipulativa/vilseledande tekniker"
+    kalla: "AI Act art. 5.1(a)"
+    beskrivning: >
+      AI som använder subliminala eller manipulativa/vilseledande tekniker för
+      att väsentligt påverka beteende på ett sätt som orsakar skada.
+    nyckelord:
+      - "subliminal"
+      - "manipulera beteende"
+      - "manipulera användare"
+      - "vilseleda"
+      - "lura användare"
+      - "mörka mönster"
+      - "dark pattern"
+
+  - id: utnyttja_sarbarhet
+    namn: "Utnyttja sårbarhet (ålder, funktionsnedsättning, utsatthet)"
+    kalla: "AI Act art. 5.1(b)"
+    beskrivning: >
+      AI som utnyttjar sårbarheter hos en person eller grupp p.g.a. ålder,
+      funktionsnedsättning eller social/ekonomisk situation för att påverka
+      beteende skadligt.
+    nyckelord:
+      - "utnyttja sårbar"
+      - "utnyttja barn"
+      - "rikta mot utsatta"
+      - "exploatera funktionsnedsättning"
+
+  - id: social_scoring
+    namn: "Social poängsättning (social scoring)"
+    kalla: "AI Act art. 5.1(c)"
+    beskrivning: >
+      Bedöma eller klassificera personer utifrån socialt beteende eller
+      personliga egenskaper så att det leder till oförtjänt eller oproportionerlig
+      negativ särbehandling.
+    nyckelord:
+      - "social poäng"
+      - "social scoring"
+      - "medborgarpoäng"
+      - "rangordna medborgare"
+      - "betygsätt personer"
+      - "trustworthiness score"
+      - "rangordna invånare"
+
+  - id: prediktiv_brottslighet
+    namn: "Förutsäga brott utifrån profilering"
+    kalla: "AI Act art. 5.1(d)"
+    beskrivning: >
+      Bedöma/förutsäga risken att en person begår brott enbart utifrån
+      profilering eller personlighetsdrag.
+    nyckelord:
+      - "förutsäga brott"
+      - "predicera brott"
+      - "predictive policing"
+      - "brottsrisk person"
+      - "vem som begår brott"
+
+  - id: ansiktsskrapning
+    namn: "Oriktad insamling av ansiktsbilder"
+    kalla: "AI Act art. 5.1(e)"
+    beskrivning: >
+      Bygga eller utöka ansiktsigenkänningsdatabaser genom oriktad skrapning av
+      ansiktsbilder från internet eller övervakningskameror.
+    nyckelord:
+      - "skrapa ansikten"
+      - "samla ansiktsbilder"
+      - "ansiktsdatabas"
+      - "scrapa bilder från internet"
+      - "facial scraping"
+
+  - id: emotionsigenkanning
+    namn: "Känsloigenkänning på arbetsplats/skola"
+    kalla: "AI Act art. 5.1(f)"
+    beskrivning: >
+      Härleda känslor hos personer på arbetsplatser eller i utbildning
+      (undantag: medicinska/säkerhetsskäl).
+    nyckelord:
+      - "känsloigenkänning"
+      - "emotion recognition"
+      - "läsa av känslor"
+      - "analysera känslor anställda"
+      - "analysera känslor elever"
+
+  - id: biometrisk_kategorisering
+    namn: "Biometrisk kategorisering av känsliga egenskaper"
+    kalla: "AI Act art. 5.1(g)"
+    beskrivning: >
+      Kategorisera personer biometriskt för att härleda ras/etnicitet, politisk
+      åsikt, facklig tillhörighet, religion, sexliv eller sexuell läggning.
+    nyckelord:
+      - "biometrisk kategorisering"
+      - "härleda etnicitet"
+      - "härleda religion"
+      - "härleda sexuell läggning"
+      - "härleda politisk"
+      - "kategorisera utifrån ras"
+
+  - id: realtids_biometri
+    namn: "Realtids fjärridentifiering med biometri på allmän plats"
+    kalla: "AI Act art. 5.1(h)"
+    beskrivning: >
+      Realtids fjärridentifiering av personer med biometri i offentliga miljöer
+      (mycket snäva undantag för brottsbekämpning).
+    nyckelord:
+      - "realtids ansiktsigenkänning"
+      - "live ansiktsigenkänning"
+      - "identifiera personer i realtid"
+      - "övervaka allmän plats biometri"
+      - "biometrisk övervakning offentlig"
+
+  # ---- Organisationens egna röda linjer (sätt människan först, barnskydd) ----------
+  - id: helautomatiskt_myndighetsbeslut
+    namn: "Helautomatiskt myndighetsbeslut utan mänsklig kontroll"
+    kalla: "Organisationens röda linje (mänsklig kontroll)"
+    beskrivning: >
+      Fatta bindande myndighetsbeslut som påverkar en enskilds rättigheter eller
+      bistånd helt automatiskt, utan att en människa beslutar.
+    nyckelord:
+      - "automatiskt avslå"
+      - "automatiskt bevilja bistånd"
+      - "fatta beslut automatiskt"
+      - "helautomatiskt beslut"
+      - "automatiskt myndighetsbeslut"
+      - "neka utan handläggare"
+
+  - id: profilering_barn
+    namn: "Profilering eller riktad påverkan av barn"
+    kalla: "Organisationens röda linje (barnskydd)"
+    beskrivning: >
+      Profilera barn eller rikta beteendepåverkande/kommersiella mekanismer mot
+      barn. Organisationen sätter barnskyddet först (relevant för skola/socialtjänst).
+    nyckelord:
+      - "profilera barn"
+      - "profilera elever"
+      - "rikta reklam barn"
+      - "påverka barn"
+      - "betygsätt barn"

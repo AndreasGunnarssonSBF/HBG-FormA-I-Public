@@ -1,0 +1,13 @@
+# Låst 2026-11-21 (F-SAK-13). aiohttp uppgraderad 3.10.11 → 3.14.5 samma dag (LOGG #143): 96 kända advisories → 0.
+# Används som constraints: pip install -r requirements.txt -c requirements.lock
+# Uppdatera medvetet: ändra här, bygg, kör testerna och committa för sig.
+aiohappyeyeballs==2.7.1
+aiohttp==3.14.5
+aiosignal==1.4.0
+attrs==26.1.0
+frozenlist==1.8.0
+idna==3.20
+multidict==7.2.1
+propcache==0.5.4
+typing_extensions==4.16.0
+yarl==1.25.1

@@ -1,0 +1,56 @@
+# =============================================================================
+#  B8-CUTOVER-overlay — gör forma-ui till entrypoint på forma.formai.example.
+#  Se PLAN_B8_cutover_handoff.md (§3 arkitektur, §5 steg, §4 routing-fälla).
+#
+#  ⚠️ APPLICERA INTE FÖRRÄN B8.S2 (flippen). Filen är INERT tills den läggs som
+#     sista `-f`. Den får INTE samexistera i drift med bolt:s Host-catch-all-router
+#     (två identiska Host(`forma.formai.example`)-routrar utan path = konflikt). Flippen
+#     = applicera denna overlay OCH avaktivera bolt:s router i SAMMA `up -d`.
+#
+#  Apply (vid S2):
+#    docker compose -f docker-compose.yml \
+#                   -f deploy/skapa/compose.skapa.yml \
+#                   -f deploy/cutover/compose.forma-ui.yml \
+#                   up -d --no-deps forma-ui
+#    # + avaktivera bolt-routern (se nedan) i samma veva.
+#
+#  Bolt-routern avaktiveras genom att i docker-compose.yml sätta bolt-tjänstens
+#  `traefik.enable=false` (container kvar igång för sekund-rollback) ELLER kommentera
+#  bort dess `traefik.*`-labels. Rollback = återställ bolt-labels + ta bort denna -f.
+#
+#  MERGE-OBS: `labels` är list-form → denna fil är AUKTORITATIV för forma-ui:s labels
+#  (ersätter skapa-overlayns label-lista). Därför upprepas BÅDA routrarna här (skapa +
+#  forma) så forma-ui fortsatt svarar på skapa.formai.example under/efter cutover. Build/
+#  env/networks ärvs oförändrat från compose.skapa.yml (rörs ej här).
+#
+#  Middlewares för routrarna (sso, training-gate) sätts i deploy/sso/compose.sso.yml,
+#  som upprepar hela label-setet. Samtyckesgrinden (consent-gate) är borttagen 2026-11-23.
+#
+#  VERIFIERA (Traefik-dashboard/loggar): exakt EN router äger Host(forma) utan
+#  path (forma-ui-prod), inga dubbletter. Se §6-checklistan.
+# =============================================================================
+
+services:
+
+  forma-ui:
+    # F-SAK-12 (2026-11-23): skrivskyddat rotfilsystem och bara de rättigheter nginx-mastern
+    # behöver (byta till nginx-användaren, chown av cachen, port 80). Mallarna skrivs vid start
+    # till conf.d (tmpfs). Provat: 20/20 friska, samma svar som den körande på 7 sökvägar.
+    read_only: true
+    tmpfs: [/var/cache/nginx, /run, /tmp, /etc/nginx/conf.d]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    labels:
+      - "traefik.enable=true"
+      # Behåll skapa-adressen (forma-ui svarar på båda hostar).
+      - "traefik.http.routers.forma-ui.rule=Host(`skapa.${FORMAI_DOMAIN:-formai.example}`)"
+      - "traefik.http.routers.forma-ui.service=forma-ui"
+      # NY: produktionsadressen forma.formai.example med F-25-samtyckesgrind.
+      - "traefik.http.routers.forma-ui-prod.rule=Host(`forma.${FORMAI_DOMAIN:-formai.example}`)"
+      - "traefik.http.routers.forma-ui-prod.service=forma-ui"
+      - "traefik.http.routers.forma-ui-prod.middlewares=strip-identity@docker"
+      - "traefik.http.services.forma-ui.loadbalancer.server.port=80"
+
+  # OBS: bolt-routern stängs av DETERMINISTISKT i docker-compose.yml (traefik.enable=false),
+  # INTE här — list-label-merge skapar annars både true+false (tvetydigt). Se PLAN_B8 §5.2.

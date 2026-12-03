@@ -1,0 +1,377 @@
+# =============================================================================
+#  Mallar / startpunkter för FormA(I) (F-06).
+#  Varje mall har en förifylld project.md med rätt dataklass (F-11).
+#  Fält: namn, beskrivning, kategori, ikon (lucide-namn), dataklass, startprompt.
+#  exakt: true = skelettet ÄR den färdiga appen. Byggläget bygger det direkt, utan att
+#  AI:n skriver om det, så länge startprompten är orörd (samma app varje gång – för demo).
+# =============================================================================
+
+mallar:
+  - id: internt-formular
+    namn: "Internt formulär / anmälan"
+    beskrivning: "Samla in anmälningar/ärenden från medarbetare, t.ex. boka resurs."
+    nar: "Välj den här när medarbetare ska skicka in något till dig — en anmälan, ett ärende eller en förfrågan."
+    kategori: "Generella"
+    ikon: "FileText"
+    dataklass: intern
+    startprompt: "Bygg ett internt formulär där en medarbetare kan skicka in en anmälan eller ett ärende – med rubrik, beskrivning och kategori – och se en lista över det som skickats in."
+    project_md: internt-formular/project.md
+    scaffold: internt-formular/scaffold
+
+  - id: enkat
+    namn: "Enkät / återkoppling"
+    beskrivning: "Samla in synpunkter och visa en enkel sammanställning."
+    nar: "Välj den här när du vill fråga en grupp om något och se svaren sammanställda."
+    kategori: "Generella"
+    ikon: "List"
+    dataklass: intern
+    startprompt: "Bygg en enkät med några frågor (både flervalsfrågor och fritext) och en sida som visar en enkel sammanställning av svaren. Samla inte in personuppgifter."
+    project_md: enkat/project.md
+    scaffold: enkat/scaffold
+
+  - id: infosida
+    namn: "Informationssida"
+    beskrivning: "Publik informations-/landningssida utan personuppgifter."
+    nar: "Välj den här när du bara vill visa information för andra — ingen inloggning, inga svar tillbaka."
+    kategori: "Generella"
+    ikon: "BookOpen"
+    dataklass: öppen
+    startprompt: "Bygg en informationssida med en rubrik, en beskrivande text, en bildsektion och kontaktuppgifter."
+    project_md: infosida/project.md
+    scaffold: infosida/scaffold
+
+  - id: dashboard
+    namn: "Enkel dashboard"
+    beskrivning: "Visa siffror/status från en intern datakälla."
+    nar: "Välj den här när du vill visa siffror och status på ett överskådligt sätt."
+    kategori: "Generella"
+    ikon: "PieChart"
+    dataklass: intern
+    startprompt: "Bygg en enkel dashboard som visar några nyckeltal som tydliga kort och ett par diagram, med möjlighet att filtrera på kategori. Använd exempeldata."
+    project_md: dashboard/project.md
+    scaffold: dashboard/scaffold
+
+  - id: dokumentarkiv
+    namn: "Dokumentarkiv"
+    beskrivning: "Ladda upp och ladda ner dokument; allt lagras isolerat per app (./data)."
+    nar: "Välj den här när flera ska kunna ladda upp och hämta samma dokument på ett ställe."
+    kategori: "Generella"
+    ikon: "FileText"
+    dataklass: intern
+    startprompt: "Bygg ett dokumentarkiv där man kan ladda upp dokument, se en lista över dem och ladda ner dem igen."
+    project_md: dokumentarkiv/project.md
+    scaffold: dokumentarkiv/scaffold
+
+  - id: kunskapsbank
+    namn: "Kunskapsbank (RAG)"
+    beskrivning: "Lägg in text och ställ frågor — AI:n svarar grundat i materialet med källhänvisning."
+    nar: "Välj den här när du har mycket text och vill ställa frågor och få svar med källa."
+    kategori: "Generella"
+    ikon: "BookOpen"
+    dataklass: intern
+    startprompt: "Bygg en kunskapsbank där man lägger in egna textstycken och sedan kan ställa frågor och få svar som bygger på materialet, med hänvisning till källan."
+    project_md: kunskapsbank/project.md
+    scaffold: kunskapsbank/scaffold
+
+  - id: klarsprak-oversattare
+    namn: "Klarspråks-översättaren"
+    beskrivning: "Översätt komplicerade beslut till lättläst svenska."
+    nar: "Välj den här när du vill skriva om krångliga beslut till lättläst svenska."
+    kategori: "Arbetsmarknad & Social"
+    ikon: "BookOpen"
+    dataklass: personuppgift
+    startprompt: "Bygg en app med två spalter för att skriva om krångliga myndighetstexter till lättläst klarspråk: text till vänster, resultatet till höger."
+    project_md: klarsprak-oversattare/project.md
+
+  - id: samrads-analysator
+    namn: "Samråds-analysatorn"
+    beskrivning: "Dashboard för att kategorisera synpunkter."
+    nar: "Välj den här när du fått in många synpunkter och vill sortera dem i teman."
+    kategori: "Stadsbyggnad"
+    ikon: "PieChart"
+    dataklass: intern
+    startprompt: "Bygg en dashboard där man laddar upp inkomna synpunkter och ser dem sammanställda i teman som trafik, miljö och buller, med enkla diagram."
+    project_md: samrads-analysator/project.md
+
+  - id: fastighets-sammanstallare
+    namn: "Fastighets-sammanställaren"
+    beskrivning: "Tvätta rådata till beslutstext."
+    nar: "Välj den här när du har rörig rådata som ska bli en prydlig beslutstext."
+    kategori: "Stadsbyggnad"
+    ikon: "FileText"
+    dataklass: intern
+    startprompt: "Bygg ett verktyg där man klistrar in rörig rådata och med en knapp får den omvandlad till en prydlig, strukturerad tabell."
+    project_md: fastighets-sammanstallare/project.md
+
+  - id: arendeklareraren
+    namn: "Ärendeklareraren (PBL)"
+    beskrivning: "Checklista för bygglovsärenden."
+    nar: "Välj den här när du vill checka av ett bygglovsärende mot PBL:s krav."
+    kategori: "Stadsbyggnad"
+    ikon: "CheckSquare"
+    dataklass: personuppgift
+    startprompt: "Bygg en checklista för bygglovsärenden (PBL) där man bockar av krav, och en knapp som skapar en begäran om komplettering utifrån det som inte är ikryssat."
+    project_md: arendeklareraren/project.md
+
+  - id: inventerings-loggen
+    namn: "Inventerings-loggen"
+    beskrivning: "Logg för bilder och status i fält."
+    nar: "Välj den här när du är ute i fält och vill logga bilder och status på plats."
+    kategori: "Stadsbyggnad"
+    ikon: "Camera"
+    dataklass: intern
+    startprompt: "Bygg en app för fältinventering där man laddar upp bilder, skriver en kommentar och sätter status (bra, underhåll eller farligt) för varje plats."
+    project_md: inventerings-loggen/project.md
+
+  - id: bistands-assistent
+    namn: "Biståndsbedömarens assistent"
+    beskrivning: "Stöd för socialtjänstlagen."
+    nar: "Välj den här när du gör biståndsbedömningar och vill ha stöd mot riktlinjerna."
+    kategori: "Vård & Omsorg"
+    ikon: "ShieldCheck"
+    dataklass: känslig
+    startprompt: "Bygg ett stödverktyg för biståndsbedömning med två delar: en sökruta mot riktlinjerna och ett formulär för att skriva ett bedömningsutkast."
+    project_md: bistands-assistent/project.md
+
+  - id: overlamnings-loggen
+    namn: "Överlämnings-loggen"
+    beskrivning: "Logg för skiftbyten."
+    nar: "Välj den här när ett arbetslag ska lämna över information mellan skift."
+    kategori: "Vård & Omsorg"
+    ikon: "Clock"
+    dataklass: känslig
+    startprompt: "Bygg en enkel logg för överlämning mellan arbetspass där varje punkt kan markeras som avklarad, pågående eller kritisk, med möjlighet att rensa."
+    project_md: overlamnings-loggen/project.md
+
+  - id: atgardsprogram-generator
+    namn: "Utkast: Åtgärdsprogram"
+    beskrivning: "Mata in stödord, få formaterad text."
+    nar: "Välj den här när du som pedagog vill göra stödord till ett formellt utkast."
+    kategori: "Skola & Fritid"
+    ikon: "PenTool"
+    dataklass: känslig
+    startprompt: "Bygg ett skrivstöd för pedagoger: fält för elevens utmaningar och anpassningar, och en knapp som skapar ett formellt utkast till åtgärdsprogram."
+    project_md: atgardsprogram-generator/project.md
+
+  - id: vikarie-pusslet
+    namn: "Vikarie- & Resurspusslet"
+    beskrivning: "Dashboard för bemanning."
+    nar: "Välj den här när du vill se frånvaro mot tillgängliga resurser och täcka luckor."
+    kategori: "Skola & Fritid"
+    ikon: "Users"
+    dataklass: intern
+    startprompt: "Bygg en översikt som visar frånvaro mot tillgängliga resurser, med tydlig färgkodning för hur väl bemanningen täcks."
+    project_md: vikarie-pusslet/project.md
+
+  - id: faltanteckningar
+    namn: "Inspektörens Fältanteckningar"
+    beskrivning: "Mobilanpassat verktyg för inspektion."
+    nar: "Välj den här när du gör inspektioner och vill anteckna direkt i mobilen."
+    kategori: "Miljö & Hälsa"
+    ikon: "Clipboard"
+    dataklass: intern
+    startprompt: "Bygg ett mobilanpassat verktyg för inspektion i fält: fält för anteckningar, en lista att välja verksamhetstyp från och en knapp för att flagga en brist."
+    project_md: faltanteckningar/project.md
+
+  - id: onboarding-schema
+    namn: "Onboarding-schemaläggaren"
+    beskrivning: "Generera schema för nyanställda."
+    nar: "Välj den här när en ny medarbetare ska få ett schema och en checklista."
+    kategori: "Intern Administration"
+    ikon: "Calendar"
+    dataklass: personuppgift
+    startprompt: "Bygg ett verktyg där man anger roll och startdatum för en ny medarbetare och får ett tvåveckorsschema och en checklista skapade."
+    project_md: onboarding-schema/project.md
+
+  - id: motesprotokoll-stadare
+    namn: "Mötesprotokoll-städaren"
+    beskrivning: "Strukturera mötesanteckningar."
+    nar: "Välj den här när du vill göra röriga mötesanteckningar till närvaro, beslut och åtgärder."
+    kategori: "Intern Administration"
+    ikon: "List"
+    dataklass: intern
+    startprompt: "Bygg ett verktyg med två spalter där man klistrar in mötesanteckningar till vänster och får dem strukturerade som närvarande, beslut och åtgärder till höger."
+    project_md: motesprotokoll-stadare/project.md
+
+  - id: veckobrevs-fixaren
+    namn: "Veckobrevs-fixaren"
+    beskrivning: "Från anteckningar till proffsig sammanfattning."
+    nar: "Välj den här när du vill göra korta anteckningar till ett proffsigt veckobrev."
+    kategori: "Intern Administration"
+    ikon: "Mail"
+    dataklass: intern
+    startprompt: "Bygg ett skrivverktyg som gör korta anteckningar till ett prydligt veckobrev med rubrikerna genomfört, planerat och hinder, med möjlighet att ändra tonläge."
+    project_md: veckobrevs-fixaren/project.md
+
+  - id: data-tvattmaskin
+    namn: "Data-tvättmaskinen"
+    beskrivning: "Rensa och matcha systemformat."
+    nar: "Välj den här när du vill rensa och formatera om data mellan två system."
+    kategori: "Tvärfunktionell"
+    ikon: "RefreshCw"
+    dataklass: intern
+    startprompt: "Bygg ett verktyg med två rutor – indata och resultat – och en knapp som rensar och formaterar om innehållet till ett enhetligt format."
+    project_md: data-tvattmaskin/project.md
+
+  - id: saker-enkat
+    namn: "Lokal Intern-enkät"
+    beskrivning: "Säkra formulär som stannar på servern."
+    nar: "Välj den här när enkätsvaren innehåller personuppgifter och måste stanna lokalt."
+    kategori: "Tvärfunktionell"
+    ikon: "FormInput"
+    dataklass: personuppgift
+    startprompt: "Bygg en enkel formulärbyggare där man drar och släpper fält, med en tydlig markering om att svaren sparas lokalt och stannar på organisationens server."
+    project_md: saker-enkat/project.md
+
+  - id: motes-ai
+    namn: "Mötes-AI (transkribering)"
+    beskrivning: "Transkribera och sammanfatta möten lokalt (Whisper)."
+    nar: "Välj den här när du vill transkribera och sammanfatta ett inspelat möte — lokalt."
+    kategori: "Tvärfunktionell"
+    ikon: "Mic"
+    dataklass: personuppgift
+    startprompt: "Bygg en mötesapp där man laddar upp en ljudinspelning av ett möte, får den transkriberad med tidsstämplar och en sammanfattning med beslut och åtgärder. Visa tydligt att allt behandlas lokalt på organisationens server."
+    project_md: motes-ai/project.md
+
+  # ---- Agenter (AI): AI-drivna mallar via FormA(I):s proxy ./ai/chat (+ ./ai/embed) ----
+  - id: dokument-qa
+    namn: "Dokument-Q&A (RAG)"
+    beskrivning: "Ladda upp en PDF och ställ frågor — svar med sidhänvisning, allt lokalt."
+    nar: "Välj den här när du vill ladda upp en PDF och ställa frågor om innehållet."
+    kategori: "Agenter (AI)"
+    ikon: "FileQuestion"
+    dataklass: intern
+    startprompt: "Bygg en app där man laddar upp en PDF och kan ställa frågor om innehållet, och får svar med hänvisning till sidnummer. Allt sker lokalt."
+    project_md: dokument-qa/project.md
+
+  - id: klarsprak-agent
+    namn: "Klarspråks-agent (AI)"
+    beskrivning: "Skriv om byråkratisk text till klarspråk med riktig AI (split-view)."
+    nar: "Välj den här när du vill att riktig AI skriver om text till klarspråk."
+    kategori: "Agenter (AI)"
+    ikon: "Languages"
+    dataklass: intern
+    startprompt: "Bygg en app med två spalter där man skriver in byråkratisk text till vänster och får den omskriven till enkelt klarspråk till höger, med en kopiera-knapp."
+    project_md: klarsprak-agent/project.md
+
+  - id: utkasts-agent
+    namn: "Utkasts-agent (skrivhjälp)"
+    beskrivning: "Gör punkter till ett färdigt textutkast med valbart tonläge."
+    nar: "Välj den här när du har punkter och vill ha ett färdigt textutkast."
+    kategori: "Agenter (AI)"
+    ikon: "PenLine"
+    dataklass: intern
+    startprompt: "Bygg ett skrivstöd där man skriver in punkter och väljer texttyp och tonläge, och får ett färdigt textutkast som går att kopiera."
+    project_md: utkasts-agent/project.md
+
+  - id: triage-agent
+    namn: "Triage-agent (kategorisering)"
+    beskrivning: "Kategorisera och prioritera inkommande ärenden/synpunkter med motivering."
+    nar: "Välj den här när du vill sortera och prioritera inkommande ärenden automatiskt."
+    kategori: "Agenter (AI)"
+    ikon: "Tags"
+    dataklass: intern
+    startprompt: "Bygg ett verktyg där man klistrar in ett inkommet ärende eller en synpunkt och får förslag på kategori, prioritet och en kort motivering. Det ska även gå att klistra in flera rader och sortera dem var för sig."
+    project_md: triage-agent/project.md
+
+  - id: epost-svar
+    namn: "E-postsvarsförslag (AI)"
+    beskrivning: "Klistra in ett inkommande mejl → få ett förslag på vänligt, korrekt svar."
+    nar: "Välj den här när du vill ha ett förslag på svar på ett inkommande mejl."
+    kategori: "Agenter (AI)"
+    ikon: "Mail"
+    dataklass: intern
+    startprompt: "Bygg en app där man klistrar in ett inkommet mejl och väljer tonläge, och får förslag på ett vänligt och korrekt svar att kopiera. Påminn om att granska svaret innan det skickas."
+    project_md: epost-svar/project.md
+
+  - id: sammanfattningsagent
+    namn: "Sammanfattningsagent"
+    beskrivning: "Klistra in lång text eller en PDF → kort sammanfattning + nyckelpunkter."
+    nar: "Välj den här när du snabbt vill sammanfatta lång text eller en PDF."
+    kategori: "Agenter (AI)"
+    ikon: "ScrollText"
+    dataklass: intern
+    startprompt: "Bygg en app där man klistrar in en lång text eller laddar upp en PDF och får en kort sammanfattning plus några nyckelpunkter."
+    project_md: sammanfattningsagent/project.md
+
+  # ---- Nya app-mallar (2026-06-23) ----
+  - id: avvikelse-rapport
+    namn: "Avvikelse- / tillbudsrapport"
+    beskrivning: "Rapportera avvikelser/tillbud, se lista och status."
+    nar: "Välj den här när medarbetare ska kunna rapportera avvikelser och tillbud."
+    kategori: "Intern Administration"
+    ikon: "AlertTriangle"
+    dataklass: intern
+    startprompt: "Bygg en app för att rapportera avvikelser och tillbud, med rubrik, beskrivning, allvarlighetsgrad, kategori och datum, samt en lista med filter på kategori och status. Samla inte in personuppgifter."
+    project_md: avvikelse-rapport/project.md
+
+  - id: riskmatris
+    namn: "Riskmatris"
+    beskrivning: "Bedöm risker i en 5×5-matris (sannolikhet × konsekvens)."
+    nar: "Välj den här när du vill bedöma risker efter sannolikhet och konsekvens."
+    kategori: "Intern Administration"
+    ikon: "LayoutGrid"
+    dataklass: intern
+    startprompt: "Bygg en riskmatris (5×5) där man lägger till risker med sannolikhet och konsekvens, placerar dem i matrisen och färglägger dem grönt, gult eller rött efter hur allvarliga de är."
+    project_md: riskmatris/project.md
+
+  - id: beslutslogg
+    namn: "Beslutslogg / actions"
+    beskrivning: "Logga beslut och åtgärder med ansvarig, datum och status."
+    nar: "Välj den här när du vill hålla ordning på beslut, ansvarig och status."
+    kategori: "Intern Administration"
+    ikon: "ClipboardList"
+    dataklass: intern
+    startprompt: "Bygg en beslutslogg där man lägger till beslut med datum, beskrivning, ansvarig och status, och ser dem i en tabell med filter och möjlighet att markera som klart."
+    project_md: beslutslogg/project.md
+
+  - id: resursbokning
+    namn: "Resursbokning"
+    beskrivning: "Boka lokal/bil/utrustning i en veckovy med krockkontroll."
+    nar: "Välj den här när flera ska boka samma lokal, bil eller utrustning utan krockar."
+    kategori: "Generella"
+    ikon: "CalendarClock"
+    dataklass: intern
+    startprompt: "Bygg en app för att boka en lokal, bil eller utrustning i en veckovy, med en varning om en tid redan är bokad. Använd exempeldata."
+    project_md: resursbokning/project.md
+
+  - id: egenkontroll-checklista
+    namn: "Egenkontroll / tillsyn"
+    beskrivning: "Checklista med anmärkningar, anteckningar och signatur."
+    nar: "Välj den här när du gör egenkontroll eller tillsyn och vill bocka av punkter."
+    kategori: "Miljö & Hälsa"
+    ikon: "ClipboardCheck"
+    dataklass: intern
+    startprompt: "Bygg en checklista för egenkontroll och tillsyn där varje punkt kan markeras godkänd, anmärkning eller ej tillämplig, med plats för en anteckning, plats och datum samt ett fält för att signera med sitt namn. Spara ifyllda kontroller så tidigare kontroller går att se."
+    project_md: egenkontroll-checklista/project.md
+
+  - id: ordlista
+    namn: "Begrepps- / ordlista"
+    beskrivning: "Sökbar ordlista/begreppsbank för förvaltningen."
+    nar: "Välj den här när förvaltningen behöver en gemensam, sökbar begreppslista."
+    kategori: "Generella"
+    ikon: "Book"
+    dataklass: intern
+    startprompt: "Bygg en sökbar ordlista där man lägger till begrepp med förklaring och kan söka direkt medan man skriver, sorterad i bokstavsordning."
+    project_md: ordlista/project.md
+
+  - id: tillganglighet-checklista
+    namn: "Tillgänglighet (WCAG)"
+    beskrivning: "WCAG-checklista + kontrastkontroll mellan två färger."
+    nar: "Välj den här när du vill kontrollera tillgänglighet och färgkontrast."
+    kategori: "Generella"
+    ikon: "Accessibility"
+    dataklass: öppen
+    startprompt: "Bygg ett verktyg för digital tillgänglighet: en checklista med vanliga WCAG-punkter att bocka av, och en kontrollruta där man väljer två färger och ser om kontrasten mellan dem är tillräcklig."
+    project_md: tillganglighet-checklista/project.md
+
+  - id: qr-generator
+    namn: "QR-generator för skyltar"
+    beskrivning: "Skapa QR-koder till länkar/platser och ladda ner för utskrift."
+    nar: "Välj den här när du vill göra QR-koder till skyltar och utskrifter."
+    kategori: "Generella"
+    ikon: "QrCode"
+    dataklass: öppen
+    startprompt: "Bygg ett verktyg som skapar en QR-kod från en länk eller text och låter användaren ladda ner den som bild för utskrift."
+    project_md: qr-generator/project.md
+

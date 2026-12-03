@@ -1,0 +1,1090 @@
+# =============================================================================
+#  Trygg AI-byggmiljö — docker-compose (SKELETT)
+#  Matchar arkitektursidorna: privat nätverk (formai-net), bara Traefik exponeras,
+#  vLLM kör modellen på GPU, allt annat når varandra på containernamn.
+#
+#  FAS 1 (pilot/POC): hela stacken körs, testas med TESTDATA.
+#  FAS 2: styrsystemen aktiveras (egress-spärr, Presidio-guardrail,
+#          cloud_enabled-grind) — se markeringar nedan och README.
+#
+#  F-SAK-13 (2026-11-21): ALLA images och FROM-rader är låsta till digest
+#  (`namn:tagg@sha256:…`). Taggen är bara en etikett, och digesten bestämmer.
+#  Digesterna är de som kördes i drift när låsningen gjordes, så låsningen ändrade
+#  inget som körs. En uppdatering är ett medvetet byte av digest i en egen commit.
+# =============================================================================
+
+name: formai
+
+networks:
+  formai-net:
+    driver: bridge
+  build-net:            # F-40 — isolerat nät för BYGGcontainrar (buildbox).
+    driver: bridge      # separat bridge: INGEN route till litellm/postgres/formai-data.
+    # T-4, andra delen (2026-11-22, LOGG #172): internal → byggen når inte internet. Enda
+    # vägen ut är npm-proxy (HTTPS-tunnlar till registry.npmjs.org, inget annat). Förut kunde
+    # ett bygge med illasinnad kod skicka appens källkod vart som helst.
+    # Rollback: ta bort 'internal: true', ta bort nätet (inga byggen igång) och kör up igen.
+    internal: true
+  npm-ut-net:           # T-4, andra delen: bara npm-proxy. Vanlig bridge med internet.
+    driver: bridge
+  socket-net:           # F-40-härdning — bara build-runner ↔ docker-socket-proxy.
+    driver: bridge      # internal: ingen egress; proxyn exponerar aldrig socketen vidare.
+    internal: true
+  traefik-socket-net:   # F-SAK-12 — bara Traefik ↔ traefik-socket-proxy (läsande).
+    driver: bridge
+    internal: true
+  pii-net:              # Spår C (C1) — isolerat nät för Presidio (PII-maskning).
+    driver: bridge      # internal: true → 0 EGRESS. PII får ALDRIG lämna boxen. Bara
+    internal: true      # litellm (som även ligger på pii-net) når sidecars; inget internet.
+  fn-net:               # Serverfunktioner (2026-11-22): forma-fn-containrar + fn-gateway, inget annat.
+    driver: bridge      # internal: inget internet. Värden spärras som build-net:
+    internal: true      # NAT=formai_fn-net MARK=formai-fnnat scripts/byggnat_brandvagg.sh
+
+volumes:
+  models:     # NVMe — modellvikter (TEI/whisper-cache, delas med Eneo)
+  ollama:     # Ollama-modeller (Qwen3.6-27B GGUF) — lokal kodmodell på GPU
+  pgdata:     # PostgreSQL-data
+  projekt:    # användarnas genererade projekt (bolt.diy)
+  buildwork:  # F-40 — transienta per-bygge-kataloger (delas app-sandbox↔buildbox; ej persistent)
+  appdata:    # F-41 — en SQLite-fil per projekt (formai-data)
+  rag:        # F-33 — lokal vektorlagring för känslig RAG (policy)
+  trainingdata:  # avklarade utbildningar (utbildningstjänsten)
+  n8ndata:    # n8n — workflows, credentials, krypteringsnyckel (SQLite) — PERSISTENT
+  # ragdata:  # F-33 (skala-upp) — pgvector-data om man byter lokal store mot postgres-rag
+
+# Gemensamt loggtak (kodgenomgången 2026-11-21, F-DRI-03): utan det växer json-file-
+# loggarna utan gräns tills disken är full. Används av tjänsterna nedan via *loggning.
+x-loggning: &loggning
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+
+  # ---- EDGE: enda tjänsten med portar ut mot nätet -------------------------
+  traefik:
+    # Kodgenomgången 2026-11-21 (F-DRI-02): kom inte upp själv efter omstart av värden.
+    restart: unless-stopped
+    image: traefik:v3.7.19@sha256:a6c0194dda77bcb804824580f36fa7edc56e315b1acfe933366c8b52844a78a4
+    environment:
+      # Docker 29.x kräver Docker-API >= 1.40. Traefik v3.5 bundlar en nyare
+      # Docker-klient som förhandlar rätt (v3.1 fastnade på 1.24 -> inga routrar).
+      DOCKER_API_VERSION: "1.44"
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--providers.docker.endpoint=tcp://traefik-socket-proxy:2375"   # F-SAK-12: bara läsande
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+      # Hälsokontroll (2026-11-30, LOGG #214): /ping på en egen ingång som INTE publiceras
+      # (ingen ports-rad för 8082), så den nås bara inifrån containern.
+      - "--entrypoints.ping.address=127.0.0.1:8082"
+      - "--ping=true"
+      - "--ping.entrypoint=ping"
+      # ---- Åtkomstlogg (2026-09-10) -------------------------------------------
+      # En pilotanvändare fick "gateway time-out 504" 08:33. Det gick INTE att
+      # utreda: Traefik loggade ingen enda begäran, så det fanns varken status,
+      # varaktighet eller backend att titta på. Ett fel man inte kan se är ett fel
+      # man inte kan laga — och piloten släpps snart.
+      #
+      # DATASKYDD: klientens IP och alla headers droppas. Identiteten ligger i
+      # X-Auth-Request-Email, och den ska aldrig hamna i en driftlogg. Kvar blir
+      # metod, sökväg, status, varaktighet och vilken tjänst som svarade — precis
+      # det som behövs för att se VAR en 504 uppstod, utan att veta vem.
+      - "--accesslog=true"
+      - "--accesslog.format=json"
+      - "--accesslog.fields.headers.defaultmode=drop"
+      - "--accesslog.fields.names.ClientAddr=drop"
+      - "--accesslog.fields.names.ClientHost=drop"
+      - "--accesslog.fields.names.ClientPort=drop"
+      - "--accesslog.fields.names.RequestAddr=drop"
+      - "--accesslog.fields.names.RequestHost=keep"
+    ports:
+      - "80:80"
+      - "443:443"
+    # Ingen docker.sock längre (F-SAK-12): Docker-konfigurationen läses via
+    # traefik-socket-proxy, som bara tillåter läsande anrop.
+    depends_on: [traefik-socket-proxy]
+    # Åtkomstloggen går till stdout → docker-loggen. Utan tak växer den tills disken
+    # tar slut, och en full disk stoppar HELA plattformen. 50 MB × 3 räcker för
+    # ett par dygns pilottrafik.
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "3"
+    networks: [formai-net, traefik-socket-net]
+    # Hälsokontroller på de sista tjänsterna (2026-11-30, LOGG #214): förut hade 11 av 23
+    # containrar ingen, så självläkningen (#166) kunde inte starta om dem om de hängde sig –
+    # bara hälsovakten larmade. Varje kommando är provat i containern före driftsättning.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "-T", "5", "http://127.0.0.1:8082/ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+    # SSO: lägg en forward-auth-middleware (oauth2-proxy mot Entra ID) framför
+    # alla routes. Cloudflare Tunnel (cloudflared) kan termineras här eller
+    # som egen tjänst — se README.
+
+  # ---- MOTOR/STRYPPUNKT: LiteLLM-gateway -----------------------------------
+  litellm:
+    # Kodgenomgången 2026-11-21 (F-DRI-02): kom inte upp själv efter omstart av värden.
+    restart: unless-stopped
+    logging: *loggning
+    image: ghcr.io/berriai/litellm:main-stable@sha256:ef798594ca3db8d81bad2e1439f536f49b71fe095ee9f20416f5e149b4e22035
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    # Hälsokontroll (#214): /health/liveliness kräver ingen nyckel och anropar ingen modell.
+    # Lång start_period: LiteLLM migrerar databasen vid start. Traefik routar inte hit förrän
+    # den är frisk.
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 180s
+      start_interval: 5s
+    environment:
+      LITELLM_MASTER_KEY: "${LITELLM_MASTER_KEY}"
+      DATABASE_URL: "${DATABASE_URL}"
+      AZURE_API_BASE: "${AZURE_API_BASE}"
+      AZURE_API_KEY: "${AZURE_API_KEY}"
+      AZURE_API_VERSION: "${AZURE_API_VERSION}"   # krävs för Azure (chatt/bild/Claude via Foundry)
+      OPENAI_API_KEY: "${OPENAI_API_KEY}"         # OpenAI direkt: formai-cloud (gpt-5.5) + formai-image (gpt-image-1.5)
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY}"   # Anthropic direkt: formai-frontier (claude-opus-5-5)
+      # Spår C (C2): Presidio-guardrail (forma-pii-mask) → maskar PII före moln-anrop.
+      PRESIDIO_ANALYZER_API_BASE: "http://presidio-analyzer:3000"
+      PRESIDIO_ANONYMIZER_API_BASE: "http://presidio-anonymizer:3000"
+    volumes:
+      - ./litellm/config.yaml:/app/config.yaml:ro
+    networks: [formai-net, pii-net]   # pii-net (C1): når Presidio-sidecars för PII-maskning (C2-guardrail)
+    depends_on: [postgres, ollama]
+    # Ingen ports: — nås internt på http://litellm:4000, externt via /gateway (F-45).
+    # OBS: /api/ är RESERVERAT för bolt.diy:s egna endpoints — krocka inte med den.
+    labels:
+      # F-45: FormA(I):s API — OpenAI-kompatibelt, som Eneos API.
+      #   https://forma.formai.example/gateway/v1/chat/completions  (Bearer <virtuell nyckel>)
+      # Autentisering sker med LiteLLM-NYCKLAR (inte SSO — maskin-till-maskin).
+      # Skapa en nyckel per konsument/system via /key/generate (se runbook Steg 11b)
+      # och styr tillåtna modeller + budget per nyckel. Klassningsregeln gäller:
+      # nycklar för känsliga integrationer får ENDAST formai-coder (lokal modell).
+      - "traefik.enable=true"
+      - "traefik.http.routers.formapi.rule=Host(`forma.${FORMAI_DOMAIN:-formai.example}`) && PathPrefix(`/gateway/v1/`)"
+      - "traefik.http.routers.formapi.middlewares=strip-identity@docker,formapi-strip@docker"
+      - "traefik.http.middlewares.formapi-strip.stripprefix.prefixes=/gateway"
+      - "traefik.http.services.formapi.loadbalancer.server.port=4000"
+      # Två nät (formai-net + pii-net): utan raden kan Traefik välja pii-net-adressen, som den
+      # inte når → 504 efter 30 s. Samma fälla som app-sandbox 2026-10-02.
+      - "traefik.docker.network=formai_formai-net"
+
+  # ---- Spår C (C1): Presidio PII-maskning — sidecars -----------------------
+  #  Maskerar personuppgifter FÖRE moln-anrop (aktiveras via LiteLLM-guardrail i C2).
+  #  ENBART på pii-net (internal: true) → 0 EGRESS: PII lämnar aldrig boxen. Inga
+  #  ports:, ingen Traefik, inget formai-net. Default-spaCy-modellen (en_core_web_lg) är
+  #  INBAKAD i imagen → ingen nedladdning vid start (funkar utan internet). Svensk
+  #  personnummer-recognizer + scope mot molnmodeller läggs till i C2.
+  #  Lyssnar internt på :3000 → http://presidio-analyzer:3000 / :anonymizer:3000.
+  #  Pinnade tags (verifierade mot mcr.microsoft.com/v2/.../tags/list 2026-06-26).
+  presidio-analyzer:
+    # Härdningslager ovanpå leverantörens image (deploy/harda/presidio, LOGG #159): Debian-
+    # uppdateringar + certifi/cryptography/urllib3/anyio. Provat på servern 2026-11-21: 0 av 20
+    # starter hängde på internt nät (med GUNICORN_CMD_ARGS nedan) och analyze/anonymize gav
+    # byte för byte samma svar som leverantörens image. Rollback: byt tillbaka till raden
+    #   image: mcr.microsoft.com/presidio-analyzer:2.2.362@sha256:286e3fa7f3a7426e775e8564fe1870f1ba8f999d3ab8bbb8cc46a44355d9d6e9
+    build:
+      context: ./deploy/harda/presidio
+      args:
+        BASE: mcr.microsoft.com/presidio-analyzer:2.2.362@sha256:286e3fa7f3a7426e775e8564fe1870f1ba8f999d3ab8bbb8cc46a44355d9d6e9
+    image: formai-harda-presidio-analyzer:local
+    restart: unless-stopped
+    logging: *loggning
+    networks: [pii-net]
+    environment:
+      # C2: egen recognizer-registry (svenskt personnummer + inbyggda regex-recognizers).
+      RECOGNIZER_REGISTRY_CONF_FILE: /opt/presidio/recognizers.yml
+      # DÖDLÄGE VID START (LOGG #157/#158): gunicorn 25:s control socket är en extra tråd i
+      # mastern. Gafflas arbetaren medan tråden håller ett lås ärver arbetaren låset låst och
+      # startar aldrig – /health svarar inte, maskningen faller. 3 av 20 starter hängde på
+      # internt nät; med flaggan 0 av 20. Control socket används inte av FormA(I).
+      GUNICORN_CMD_ARGS: "--no-control-socket"
+    volumes:
+      - ./presidio/recognizers.yml:/opt/presidio/recognizers.yml:ro
+
+  presidio-anonymizer:
+    # Härdningslager, se presidio-analyzer ovan (LOGG #159). Rollback: byt tillbaka till raden
+    #   image: mcr.microsoft.com/presidio-anonymizer:2.2.362@sha256:a10a12a2a613d13cf29d3ad3641e3258444dd8c90403dd644a0a114c472c2483
+    build:
+      context: ./deploy/harda/presidio
+      args:
+        BASE: mcr.microsoft.com/presidio-anonymizer:2.2.362@sha256:a10a12a2a613d13cf29d3ad3641e3258444dd8c90403dd644a0a114c472c2483
+    image: formai-harda-presidio-anonymizer:local
+    restart: unless-stopped
+    logging: *loggning
+    networks: [pii-net]
+    environment:
+      # Samma gunicorn 25 och samma dödläge som analyzern (se ovan).
+      GUNICORN_CMD_ARGS: "--no-control-socket"
+
+  # ---- POLICY: project.md-grind + MCP --------------------------------------
+  policy:
+    # Kodgenomgången 2026-11-21 (F-DRI-02): kom inte upp själv efter omstart av värden.
+    restart: unless-stopped
+    # Hälsokontroll (2026-11-23): /health svarar på ~10 ms utan databas eller inloggning.
+    # Traefik routar bara till friska containrar, och självläkningen startar om de som blir
+    # unhealthy (3 missar à 30 s). start_interval gör att containern blir frisk efter ~2 s.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
+    logging: *loggning
+    security_opt:
+      - "no-new-privileges:true"   # F-SAK-12: ingen setuid-eskalering i containern
+    # F-SAK-12 (LOGG #139): ingen root. Egen uid 10003 + app-sandboxens grupp 1000 som
+    # tilläggsgrupp (delad project.md och projekt-roten). INTE uid 1000: då kunde en
+    # övertagen app-sandbox skriva _admins.json. projekt-roten har sticky-bit (1775), så
+    # ingen av tjänsterna kan byta ut den andras filer. Volymerna chownades i samma deploy
+    # (se LOGG #139 för kommandona).
+    user: "10003:10003"
+    group_add: ["1000"]
+    cap_drop: [ALL]
+    build: ./policy            # egen FastAPI/MCP-tjänst
+    environment:
+      HOME: "/tmp"                 # F-SAK-12: icke-root utan hemkatalog (bibliotekscacher)
+      DATABASE_URL: "${DATABASE_URL}"
+      ENEO_BASE_URL: "${ENEO_BASE_URL}"   # för dok-granskning
+      ENEO_API_KEY: "${ENEO_API_KEY}"
+      ENEO_ASSISTANT_ID: "${ENEO_ASSISTANT_ID:-}"   # ETT av dessa styr granskningen
+      ENEO_SERVICE_ID: "${ENEO_SERVICE_ID:-}"
+      GATEWAY_BASE_URL: "http://litellm:4000/v1"   # bild + embeddings via gatewayen
+      GATEWAY_API_KEY: "${BOLT_VIRTUAL_KEY}"        # virtuell nyckel för images/embeddings
+      LLM_USER_SALT: "${LLM_USER_SALT:-}"           # pseudonym i `user` → kostnad per person
+      RAG_DIR: /app/rag                            # lokal vektorlagring (känslig RAG, F-33)
+      # Permanenta admins (kommaseparerat) — kan ej tas bort i UI:t. Övriga admins
+      # läggs till från /admin/users och sparas i projekt-volymen (_admins.json).
+      #
+      # En permanent admin är ett SUPERSET: dataadmins.is_data_admin() svarar ja för
+      # vanliga admins, så posten här ger även dataskyddsfunktionerna (klassningsord,
+      # gallringsfrister, godkända domäner). Lägg alltså inte till någon här som inte
+      # ska kunna röra dem.
+      # Värdet ligger i serverns .env (ADMIN_EMAILS), inte i repot.
+      ADMIN_EMAILS: "${ADMIN_EMAILS:-}"
+      # /vem-ar-jag (testsida). Tom = sidan finns inte för någon.
+      VEM_AR_JAG_TILLATNA: "${VEM_AR_JAG_TILLATNA:-}"
+      # Lyssna-gruppen: vilka som får skicka in mötesboten i ett Teams-möte.
+      # Kommaseparerat. Dessa är PERMANENTA och kan inte tas bort i UI:t —
+      # resten läggs till på Admin → Lyssna-gruppen. TOM lista = bara admins,
+      # med flit: funktionen ska inte råka stå öppen för hela organisationen.
+      LYSSNA_EMAILS: "${LYSSNA_EMAILS:-}"
+      # Integritetsvakten (/integritet): mottagare för avvikelselarm. Tom = FIXER_MAIL_TO
+      # och annars ADMIN_EMAILS. SMTP-uppgifterna delas med felfixaren (FIXER_SMTP_*).
+      INTEGRITY_MAIL_TO: "${INTEGRITY_MAIL_TO:-}"
+      FIXER_SMTP_HOST: "${FIXER_SMTP_HOST:-}"
+      FIXER_SMTP_PORT: "${FIXER_SMTP_PORT:-587}"
+      FIXER_SMTP_USER: "${FIXER_SMTP_USER:-}"
+      FIXER_SMTP_PASS: "${FIXER_SMTP_PASS:-}"
+      FIXER_SMTP_STARTTLS: "${FIXER_SMTP_STARTTLS:-true}"
+      FIXER_MAIL_FROM: "${FIXER_MAIL_FROM:-}"
+      FIXER_MAIL_TO: "${FIXER_MAIL_TO:-}"
+      # Notis-endpointen (POST /notify/mejl): n8n mejlar via plattformen i stallet for
+      # att halla en EGEN SMTP-uppsattning. Tom nyckel = endpointen ar AVSTANGD (503).
+      NOTIFY_TOKEN: "${NOTIFY_TOKEN:-}"
+      # Tom = organisationens egna domäner (FORMAI_MEJLDOMANER).
+      NOTIFY_ALLOWED_DOMAINS: "${NOTIFY_ALLOWED_DOMAINS:-}"
+      NOTIFY_MAX_PER_HOUR: "${NOTIFY_MAX_PER_HOUR:-20}"
+      # Hälsovakten (policy/app/halsa.py): mejllarm när en kontroll blir fel och när den
+      # fungerar igen. Kommaseparerade adresser. Tom = inga mejl (Driftläget visas ändå).
+      HALSA_LARM_MEJL: "${HALSA_LARM_MEJL:-}"
+      # Inkorgen för nyhetsbrev (bevakning_inkorg.py): Cloudflare Email Worker postar hit med
+      # denna nyckel. Tom = mottagningen AVSTÄNGD (503), inte öppen.
+      INKORG_NYCKEL: "${INKORG_NYCKEL:-}"
+      # ---- Floedesbygge: prompt -> n8n-floede (policy/app/flodesbygge.py) ----------
+      # N8N_API_KEY skapas EN gang i n8n:s eget granssnitt (Installningar -> n8n API).
+      # Tom nyckel = floeden byggs och valideras men importeras inte automatiskt.
+      # OBS: en variabel i .env nar INTE containern om den inte star har. Nyckeln lag
+      # i .env i tio minuter utan att policy kunde se den (2026-09-16).
+      N8N_API_KEY: "${N8N_API_KEY:-}"
+      N8N_BASE_URL: "${N8N_BASE_URL:-http://n8n:5678}"
+      # Mottagare for "ny bestallning av n8n-floede". Tom = INTEGRITY_MAIL_TO.
+      AUTOMATION_MAIL_TO: "${AUTOMATION_MAIL_TO:-}"
+      # DS-Admins (data stewards) — får redigera klassningsreglerna (/classification).
+      # Tom = bara vanliga admins (superset) kommer åt. Fyll i för dedikerade stewards.
+      DS_ADMIN_EMAILS: ""
+      # F-40/F-43: appöversikten (/appar) + delning anropar app-sandbox serverside.
+      APP_SANDBOX_URL: "http://app-sandbox:8090"
+      APP_SANDBOX_MASTER_KEY: "${APP_SANDBOX_MASTER_KEY}"
+      # ---- Publikt API (S2, PLAN_Publikt_API_FormAI.md) ----------------------
+      # KRÄVS för att ett admin-godkännande ska kunna skapa en VIRTUELL gateway-nyckel
+      # (models enligt dataklass + max_budget) via litellm /key/generate. Utan den kan
+      # ai:-behörigheter inte beviljas — register/klassning fungerar ändå (fail-closed
+      # med tydligt besked i admin-gränssnittet, ingen nyckel utan tak).
+      # Nyckeln stannar i policy-tjänsten på formai-net och lämnar aldrig hosten.
+      FORMAI_DOMAIN: "${FORMAI_DOMAIN:-formai.example}"
+      # Kommunprofil (adresser.py). Tomt = Exempelbys värden.
+      FORMAI_ORG_NAMN: "${FORMAI_ORG_NAMN:-}"
+      FORMAI_OPEN_MODEL: "${FORMAI_OPEN_MODEL:-}"
+      FORMAI_ORG_GENITIV: "${FORMAI_ORG_GENITIV:-}"
+      FORMAI_ORG_ORT: "${FORMAI_ORG_ORT:-}"
+      FORMAI_MEJLDOMANER: "${FORMAI_MEJLDOMANER:-}"
+      FORMAI_DRIFTLEVERANTOR: "${FORMAI_DRIFTLEVERANTOR:-}"
+      FORMAI_KARTA_MITT: "${FORMAI_KARTA_MITT:-}"
+      LITELLM_MASTER_KEY: "${LITELLM_MASTER_KEY}"
+      # Standardtak vid utgivning (admin kan sätta annat per nyckel). Se DOC_API_*.
+      API_DEFAULT_RATE_LIMIT_PER_MIN: "${API_DEFAULT_RATE_LIMIT_PER_MIN:-60}"
+      API_DEFAULT_MONTHLY_BUDGET_USD: "${API_DEFAULT_MONTHLY_BUDGET_USD:-20}"
+      # SharePoint direktläsning (väg B): app-only Graph mot IT:s Sites.Selected-grant.
+      # Tomma som default → sharepoint_live faller tillbaka på väg A när de saknas.
+      SHAREPOINT_LIVE: "${SHAREPOINT_LIVE:-}"
+      SP_GRAPH_TENANT_ID: "${SP_GRAPH_TENANT_ID:-}"
+      SP_GRAPH_CLIENT_ID: "${SP_GRAPH_CLIENT_ID:-}"
+      SP_GRAPH_CLIENT_SECRET: "${SP_GRAPH_CLIENT_SECRET:-}"
+      SP_SITE_HOST: "${SP_SITE_HOST:-}"
+      SP_SITE_PATH: "${SP_SITE_PATH:-}"
+      # Fråga intranätet: tom = funktionen av (paketeringen 2026-12-03, ingen stadsadress i koden).
+      INTRANET_BASE_URL: "${INTRANET_BASE_URL:-}"
+    volumes:
+      - ./config:/app/config:ro           # mallar & policy-regler
+      - rag:/app/rag                      # lokal RAG-vektorlagring (per projekt)
+      - projekt:/app/projekt              # F-25: samtycken (_consents.json) + project.md — PERSISTENT (delas med bolt-volymen)
+    # pii-net: policy maskar PII lokalt före STRÖMMANDE molnanrop (chatten i öppet läge,
+    # se app/pii.py) i stället för via gateway-guardrailen, som buffrar hela svaret.
+    # Nätet är internal: true (noll egress) och ger bara åtkomst till Presidio-sidecarsen.
+    networks: [formai-net, pii-net]
+    depends_on: [postgres, litellm, embeddings]
+    labels:
+      - "traefik.enable=true"
+      # Två nät: säg åt Traefik vilket den ska nå policy på. pii-net är internt och
+      # Traefik ligger inte på det — valde den fel nät blev varje sida en timeout.
+      - "traefik.docker.network=formai_formai-net"
+      # Välkomst/samtycke (F-25), hjälp, admin-granskning, kunskapsmapp — på samma host, bakom SSO.
+      # OBS Traefik v3: PathPrefix matchar per PATH-SEGMENT. PathPrefix(`/register`)
+      # matchar därför INTE `/registry` — AI-registrets sida laddade tomt eftersom dess
+      # fetch('registry') hamnade på forma-ui:s catch-all (index.html i stället för JSON).
+      # Nya prefix måste alltså listas EXAKT; använd PathRegexp när flera former ska med
+      # (`/registry`, `/registry/<id>`, `/registry.csv`).
+      #
+      # API-nyckelsidorna (S2) listas som FEM exakta prefix — INTE hela `/api`. Skälet:
+      # bolt äger `/api/chat` på samma host, och ett generellt `/api` hade tagit över det.
+      # Symptomet när de saknades: `/admin/api-nycklar` laddade (23 kB) men såg tom ut,
+      # eftersom sidans fetch('/api/dokumentation') fick forma-ui:s index.html (1114 byte).
+      # Samma fälla som `/register` vs `/registry`. Ny endpoint under /api => lägg till här.
+      - "traefik.http.routers.policy.rule=Host(`forma.${FORMAI_DOMAIN:-formai.example}`) && (PathPrefix(`/welcome`) || PathPrefix(`/chatt`) || PathPrefix(`/help`) || PathPrefix(`/bakom-kulisserna`) || PathPrefix(`/bild`) || PathPrefix(`/transkribering`) || PathPrefix(`/transkript`) || PathPrefix(`/transcribe`) || PathPrefix(`/moten`) || PathPrefix(`/images`) || PathPrefix(`/funktioner`) || PathPrefix(`/vem-ar-jag`) || PathPrefix(`/behov`) || PathPrefix(`/needs`) || PathPrefix(`/match`) || PathPrefix(`/consent`) || PathPrefix(`/consents`) || PathPrefix(`/admin`) || PathPrefix(`/admins`) || PathPrefix(`/lyssnagrupp`) || PathPrefix(`/appar`) || PathPrefix(`/reviews`) || PathPrefix(`/register`) || PathRegexp(`^/registry`) || PathPrefix(`/kostnad`) || PathPrefix(`/redlines`) || PathPrefix(`/transparency`) || PathPrefix(`/bias`) || PathPrefix(`/sustainability`) || PathPrefix(`/classification`) || PathPrefix(`/templates`) || PathPrefix(`/integritet`) || PathPrefix(`/gallring`) || PathPrefix(`/intranet`) || PathPrefix(`/sharepoint`) || PathPrefix(`/kunskap`) || PathPrefix(`/api/ansok`) || PathPrefix(`/api/ansokningar`) || PathPrefix(`/api/nycklar`) || PathPrefix(`/api/mina`) || PathPrefix(`/api/dokumentation`) || PathPrefix(`/api/portal`) || PathPrefix(`/api/openapi.json`))"
+      # SSO-cutover: /admin, /appar, /sharepoint m.fl. gar DIREKT till policy via denna
+      # router — forbi forma-ui:s nginx. Utan middleware fick policy ingen identitet nar
+      # Cloudflare Access (som injicerade sin header vid kanten) kopplades bort → "Atkomst
+      # nekad" pa /admin. Kraver deploy/sso/compose.sso.yml i deploy-setet.
+      # Utbildningsspärren gäller hela FormA(I) sedan 2026-11-09 (beslut), inte bara
+      # forma-ui: chatt, bild och övriga sidor kräver klarat kunskapstest. Villkoren
+      # (/welcome, /consent) och /funktioner släpps fram av training:s /gate.
+      - "traefik.http.routers.policy.middlewares=strip-identity@docker,sso@docker,sso-headers@docker,training-gate@docker"
+      # ---- Promptrutans egna anrop aven pa skapa-varden ---------------------
+      #  Promptrutan ar inbyggd i forma-ui och anropar policy pa SAMMA origin:
+      #  /chatt/stream (chattlaget), /images (laget "Skapa bild"), /classification
+      #  (klassningsrutan) och /funktioner (menyfiltreringen). forma-ui serveras pa
+      #  BADA varderna, men policy-routern ovan galler bara forma → pa skapa hade
+      #  forma-ui:s catch-all svarat index.html med 200 och funktionen tystnat utan
+      #  felmeddelande (samma falla som /api/dokumentation ovan). Darfor egen router.
+      #  Resten av policy-sidorna ligger kvar pa forma-varden.
+      #  Rullbart: ta bort dessa tre rader; klienterna sager da ifran i klartext
+      #  (de kontrollerar content-type och faller tillbaka i stallet for att gissa).
+      - "traefik.http.routers.policy-skapa.rule=Host(`skapa.${FORMAI_DOMAIN:-formai.example}`) && (PathPrefix(`/chatt`) || PathPrefix(`/images`) || PathPrefix(`/classification`) || PathPrefix(`/funktioner`) || PathPrefix(`/bevakning`))"
+      - "traefik.http.routers.policy-skapa.service=policy"
+      - "traefik.http.routers.policy-skapa.middlewares=strip-identity@docker,sso@docker,sso-headers@docker,training-gate@docker"
+      # ---- S3: publikt API på egen host (formaapi.formai.example) ----------------
+      #  Maskinvägen. Egen host av EN anledning: `forma.formai.example` ligger bakom
+      #  Cloudflare Access, som kräver en MÄNSKLIG inloggning — ett program får en
+      #  HTML-inloggningssida i stället för JSON. Denna host ska därför INTE ha någon
+      #  Access-application (eller ha bypass för /v1/*); grinden är i stället vår egen
+      #  nyckelkontroll i policy (api_auth.py), plus WAF/rate limit i Cloudflare.
+      #  Bara `/v1` routas hit — admin-sidorna och ansökan ligger kvar bakom SSO ovan.
+      - "traefik.http.routers.policy-v1.rule=Host(`formaapi.${FORMAI_DOMAIN:-formai.example}`) && PathPrefix(`/v1`)"
+      - "traefik.http.routers.policy-v1.service=policy"
+      - "traefik.http.routers.policy-v1.middlewares=strip-identity@docker"
+      # ---- Inkorgen för nyhetsbrev: Cloudflare Email Worker → policy ----------------
+      #  Samma maskinvärd som /v1 och av samma skäl (ingen mänsklig inloggning). EN exakt
+      #  sökväg; grinden är Workerns hemliga nyckel (INKORG_NYCKEL) i policy.
+      - "traefik.http.routers.policy-inkorg.rule=Host(`formaapi.${FORMAI_DOMAIN:-formai.example}`) && Path(`/inkorg/bevakning`)"
+      - "traefik.http.routers.policy-inkorg.service=policy"
+      - "traefik.http.routers.policy-inkorg.middlewares=strip-identity@docker"
+      # ---- Forma2 (chefsgodkännande) är BORTTAGEN 2026-11-09 -----------------------
+      #  Chefsförankringen är numera medarbetarens eget intygande i skrivfältet (en
+      #  kryssruta, loggad i app-sandbox) — inte ett godkännande någon annan klickar i.
+      #  DNS och tunnel-ingress för forma2.formai.example står kvar tills vidare; utan router
+      #  svarar Traefik 404 på värden. Sparade ärenden ligger kvar i
+      #  <projects_dir>/_chefsgodkannande.json — de innehåller namn och e-post och
+      #  raderas inte utan besked.
+      - "traefik.http.services.policy.loadbalancer.server.port=8000"
+    # Internt på :8000 — exponeras ej
+
+  # ---- UTBILDNING: egen adress (utbildning.formai.example) -----------------------
+  #  Två spår (byggare, granskare). Avklarat byggarspår låser AUTOMATISKT upp
+  #  FormA(I) via forward-auth-grinden /gate (kedjas på bolt-routern i SSO-overlayn).
+  training:
+    # Kodgenomgången 2026-11-21 (F-DRI-02): kom inte upp själv efter omstart av värden.
+    restart: unless-stopped
+    # Hälsokontroll (2026-11-23): /health svarar på ~10 ms utan databas eller inloggning.
+    # Traefik routar bara till friska containrar, och självläkningen startar om de som blir
+    # unhealthy (3 missar à 30 s). start_interval gör att containern blir frisk efter ~2 s.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
+    logging: *loggning
+    security_opt:
+      - "no-new-privileges:true"   # F-SAK-12: ingen setuid-eskalering i containern
+    # F-SAK-12 (LOGG #138): ingen root. Egen uid (inte 1000 = app-sandbox), så en
+    # övertagen app-sandbox inte kan skriva utbildningens data. Volymen trainingdata
+    # chownades till 10001 i samma deploy: `docker run --rm -v
+    # formai_trainingdata:/d alpine chown -R 10001:10001 /d`.
+    user: "10001:10001"
+    cap_drop: [ALL]
+    build: ./training
+    environment:
+      STORE_PATH: /app/data/_training.json
+      REQUIRED_TRACK: "byggare"
+      FORMA_URL: "https://forma.${FORMAI_DOMAIN:-formai.example}"
+      SELF_URL: "https://utbildning.${FORMAI_DOMAIN:-formai.example}"
+      # Hur länge ett avklarande gäller innan utbildningen måste göras om. 0 = aldrig.
+      VALID_DAYS: "365"
+      # Mejladresser som slipper grinden (kommaseparerat) — för drift/felsökning så att
+      # den som driftsätter inte låser ut sig själv. Håll listan kort; sätts i .env.
+      GATE_EXEMPT: "${TRAINING_GATE_EXEMPT:-}"
+      # Nya onboardingen (utvecklarpaketet 2026-11-09): utbildningen i FormA(I).
+      # "pa" = alla sedan 2026-11-11 (beslut, före juristens granskning). "forhandsvisning"
+      # = bara adresserna i ONBOARDING_FORHANDSVISNING (så var det 2026-11-09 till 11-11).
+      FORMAI_DOMAIN: "${FORMAI_DOMAIN:-formai.example}"
+      # Kommunprofil (adresser.py). Tomt = Exempelbys värden.
+      FORMAI_ORG_NAMN: "${FORMAI_ORG_NAMN:-}"
+      FORMAI_ORG_GENITIV: "${FORMAI_ORG_GENITIV:-}"
+      FORMAI_ORG_ORT: "${FORMAI_ORG_ORT:-}"
+      FORMAI_MEJLDOMANER: "${FORMAI_MEJLDOMANER:-}"
+      FORMAI_DRIFTLEVERANTOR: "${FORMAI_DRIFTLEVERANTOR:-}"
+      FORMAI_KARTA_MITT: "${FORMAI_KARTA_MITT:-}"
+      ONBOARDING_V2: "${ONBOARDING_V2:-pa}"
+      ONBOARDING_FORHANDSVISNING: "${ONBOARDING_FORHANDSVISNING:-}"
+    volumes:
+      - trainingdata:/app/data
+    networks: [formai-net]
+    labels:
+      - "traefik.enable=true"
+      # Egen publik adress för utbildnings-UI:t (skyddas av SSO i overlayn).
+      - "traefik.http.routers.training.rule=Host(`utbildning.${FORMAI_DOMAIN:-formai.example}`)"
+      - "traefik.http.services.training.loadbalancer.server.port=8000"
+      # Åtkomstgrindens forward-auth-middleware (kedjas på bolt-routern):
+      - "traefik.http.middlewares.training-gate.forwardauth.address=http://training:8000/gate"
+      - "traefik.http.middlewares.training-gate.forwardauth.trustForwardHeader=true"
+
+  # ---- AUTOMATISERING: n8n (agentiska flöden / orkestrering) ----------------
+  #  Egen adress n8n.formai.example. Ligger på formai-net → når policy + gateway INTERNT
+  #  (kopplingsguide alt. B: http://policy:8000 och http://litellm:4000/v1) utan
+  #  Cloudflare Access service token. EXTERN åtkomst gränsas av Cloudflare Access:
+  #  skapa en Access-application för n8n.formai.example i Zero Trust (helst scoped till
+  #  admins, inte hela @kommun.example — n8n är ett kraftfullt verktyg).
+  #  Data (workflows/credentials) i SQLite på n8ndata-volymen; n8n genererar och
+  #  persistar krypteringsnyckeln där automatiskt — BEHÅLL volymen vid uppgradering.
+  n8n:
+    # AVSTÄNGD 2026-11-21: inga flöden användes, och imagen bar flest kända sårbarheter.
+    # Profilen gör att `up` hoppar över den. Starta: lägg till `--profile n8n` (och
+    # uppgradera imagen först). Volymen n8ndata ligger kvar orörd.
+    profiles: ["n8n"]
+    # Kodgenomgången 2026-11-21 (F-DRI-02): kom inte upp själv efter omstart av värden.
+    restart: unless-stopped
+    logging: *loggning
+    image: docker.n8n.io/n8nio/n8n:2.28.0@sha256:ddd2afb595bf4507c4147b34de9a4690bab042124e84ee3ceba16f2db2459d22   # pinnad version (senaste stabila 2026-06-23)
+    environment:
+      N8N_HOST: "n8n.${FORMAI_DOMAIN:-formai.example}"
+      N8N_PORT: "5678"
+      N8N_PROTOCOL: "https"                 # TLS termineras i Cloudflare; n8n bygger https-URL:er
+      WEBHOOK_URL: "https://n8n.${FORMAI_DOMAIN:-formai.example}/"
+      N8N_EDITOR_BASE_URL: "https://n8n.${FORMAI_DOMAIN:-formai.example}/"
+      N8N_PROXY_HOPS: "2"                    # cloudflared → traefik framför n8n
+      N8N_SECURE_COOKIE: "true"
+      GENERIC_TIMEZONE: "Europe/Stockholm"
+      TZ: "Europe/Stockholm"
+      # Gateway-nyckel för flöden: läses från serverns .env (N8N_GATEWAY_KEY, alias
+      # n8n-flows) och exponeras i n8n så uttryck {{ $env.FORMAI_GATEWAY_KEY }} funkar.
+      # Nyckeln stannar serverside — hamnar aldrig i flödesfilen eller webbläsaren.
+      FORMAI_GATEWAY_KEY: "${N8N_GATEWAY_KEY}"
+      # Notis-nyckeln: floden mejlar via policy /notify/mejl ({{ $env.FORMAI_NOTIFY_KEY }}).
+      # n8n har darmed fortfarande NOLL egna credentials - all utgaende post gar
+      # genom plattformens enda mejlvag (policy/app/mail.py).
+      FORMAI_NOTIFY_KEY: "${NOTIFY_TOKEN:-}"
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"   # tillåt $env i uttryck (gateway-noden)
+    volumes:
+      - n8ndata:/home/node/.n8n
+    networks: [formai-net]
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.n8n.rule=Host(`n8n.${FORMAI_DOMAIN:-formai.example}`)"
+      # DJUPFÖRSVAR 2026-09-07: n8n låg tidigare BARA bakom Cloudflare Access. Det är
+      # samma enlagers-arrangemang som forma/skapa/fix hade — och som blev ett öppet hål
+      # i samma sekund Access kopplades bort vid SSO-cutovern (appsidorna serverades då
+      # till hela internet i tre dygn). n8n håller dessutom autentiseringsuppgifterna till
+      # sina flöden. Nu gäller BÅDA lagren: Access vid kanten och Entra här.
+      # Bryter inget: flödena är schemalagda och interna, ingen inkommande webhook.
+      # (Behövs en webhook senare: ge den en egen router på /webhook/ UTAN sso.)
+      - "traefik.http.routers.n8n.middlewares=strip-identity@docker,sso@docker,sso-headers@docker"
+      - "traefik.http.services.n8n.loadbalancer.server.port=5678"
+      # Inloggningsvägen (/oauth2/* på n8n-värden) deklareras på oauth2-proxy i
+      # deploy/sso/compose.sso.yml, tillsammans med de andra värdarnas — inte här.
+
+  # ---- MODELL: Ollama på GPU (Qwen3-Coder 30B-A3B GGUF) ---------------------
+  #  Vald motor för L4 24 GB: Qwen3-Coder 30B-A3B (MoE) — ~3B aktiva params/token
+  #  ger ~4x snabbare svar än tät 27B (mätt 14.4 tok/s), kod-specialtränad, ~18 GB
+  #  i Q4 + 32k kontext får plats. (vLLM/AWQ kräver större GPU — se DRIFTSATTNING_LOGG.)
+  #  Modellen hämtas EN gång efter start:
+  #     docker compose exec ollama ollama pull qwen3-coder:30b
+  ollama:
+    # Kodgenomgången 2026-11-21 (F-DRI-02): kom inte upp själv efter omstart av värden.
+    restart: unless-stopped
+    logging: *loggning
+    image: ollama/ollama:0.40.17@sha256:ccc42bcd3d5fcf7ab0d532b300382154e1a4da56fc666bdb313b78ebdd912754
+    environment:
+      OLLAMA_HOST: "0.0.0.0:11434"
+      OLLAMA_KEEP_ALIVE: "24h"          # håll modellen laddad i VRAM
+      OLLAMA_CONTEXT_LENGTH: "65536"    # default-kontext för kodbygge (dubblat 2026-08-17)
+      # MÄTT 2026-08-17 (scripts/vram_ctx_probe.py, Qwen3.8-27B på L4 23 GB). Taket sitter i
+      # VRAM — inte i CPU/RAM. UTAN KV-kvantisering:
+      #   32k  -> 19,9 GB, 100 % GPU
+      #   65k  -> 21,4 GB, 9 % CPU-spill (farten faller)
+      #   131k -> 34 % CPU-spill, ~7 tok/s (oanvändbart)
+      # MED flash attention + q8_0-KV (halverad KV-cache) — därför står de på nedan:
+      #   32k  -> 19,1 GB, 100 % GPU
+      #   65k  -> 20,4 GB, 100 % GPU   <- valt: dubbel kontext, fortfarande helt på GPU
+      #   98k  -> 21,4 GB, 8 % CPU-spill
+      # 262k (modellens maxfönster) kräver ett större kort (L40S 48 GB / A100 80 GB).
+      OLLAMA_FLASH_ATTENTION: "1"
+      OLLAMA_KV_CACHE_TYPE: "q8_0"
+    volumes:
+      - ollama:/root/.ollama
+    networks: [formai-net]
+    # Hälsokontroll (#214): svarar ollama-servern? GPU-tapp fångas av gpu_vakt.sh och
+    # hälsovaktens ollama-kontroll (size_vram), inte här.
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+      start_interval: 5s
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia      # kräver NVIDIA Container Toolkit på host
+              count: 1            # L4 (24 GB) i pilot; L40S för 27B via vLLM
+              capabilities: [gpu]
+    # OpenAI-kompatibelt API internt på :11434/v1 — LiteLLM pekar hit (formai-coder).
+
+  # ---- DATABAS --------------------------------------------------------------
+  postgres:
+    # Kodgenomgången 2026-11-21 (F-DRI-02): kom inte upp själv efter omstart av värden.
+    restart: unless-stopped
+    logging: *loggning
+    # Härdningslager (deploy/harda/postgres, LOGG #164): Debian-uppdateringar, gosu borttagen,
+    # körs som postgres (uid 999, samma som ägaren av pgdata) – ingen root. Provat 2026-11-21 mot
+    # en kopia av volymen: 20/20 starter, samma tabeller och rader, pg_dump (backupen) fungerar.
+    # Rollback: byt tillbaka till raden
+    #   image: postgres:16.16@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f
+    build:
+      context: ./deploy/harda/postgres
+    image: formai-harda-postgres:local
+    environment:
+      POSTGRES_DB: formai
+      POSTGRES_USER: formai
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [formai-net]
+    # Ingen ports: — :5432 aldrig ut mot nätet
+    # Hälsokontroll (#214): pg_isready. Självläkningen startar ALDRIG om postgres (bara synligt
+    # läge i docker ps och hälsovakten); restart-policyn tar den om den dör.
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "formai", "-d", "formai"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
+
+  # ---- ENEO -----------------------------------------------------------------
+  # Eneo körs i sin BEFINTLIGA miljö och delar vLLM-poolen ovan.
+  # Anslut via ENEO_BASE_URL (policy-tjänsten) — ingen ny container här.
+  # Lägg in som tjänst på formai-net endast om ni vill samköra i samma compose.
+
+  # ---- BILDGENERERING -------------------------------------------------------
+  # Pilot: bildgenerering går via gatewayen mot en MOLN-bildmodell
+  # (se formai-image i litellm/config.yaml) — ingen VRAM-konflikt med vLLM.
+  # Lokal diffusion ryms inte på L4 jämte 27B-modellen; aktivera först med
+  # dedikerad GPU (L40S 48 GB / extra kort) i Fas 2-3:
+  #
+  # imagegen:
+  #   image: <sdxl-eller-flux-server-med-openai-images-api>
+  #   networks: [formai-net]
+  #   deploy:
+  #     resources: { reservations: { devices: [{ driver: nvidia, count: 1, capabilities: [gpu] }] } }
+  #   # Peka formai-image i litellm/config.yaml mot http://imagegen:<port>/v1
+
+  # ---- F-41: formai-data — per-app datalager (BYGGT 2026-06-07) -----------------
+  formai-data:
+    # Kodgenomgången 2026-11-21 (F-DRI-02): kom inte upp själv efter omstart av värden.
+    restart: unless-stopped
+    # Hälsokontroll (2026-11-23): /health svarar på ~10 ms utan databas eller inloggning.
+    # Traefik routar bara till friska containrar, och självläkningen startar om de som blir
+    # unhealthy (3 missar à 30 s). start_interval gör att containern blir frisk efter ~2 s.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
+    logging: *loggning
+    security_opt:
+      - "no-new-privileges:true"   # F-SAK-12: ingen setuid-eskalering i containern
+    build: ./formai-data
+    environment:
+      DATA_DIR: /data                        # en SQLite-fil per projekt
+      MASTER_KEY: "${FORMAI_DATA_MASTER_KEY}"    # admin-nyckel (provisionera/radera)
+      REQUIRE_PROJECT_KEY: "true"             # appar använder sin injicerade projektnyckel
+    volumes:
+      - appdata:/data
+    networks: [formai-net]
+    # Internt på :8080 — exponeras ej. AI:n bygger appar mot detta CRUD-API.
+
+  # ---- F-40: build-net-init — får compose att SKAPA/ÄGA build-net ------------
+  #  Compose skapar inte ett nät som ingen tjänst använder (verifierat 2026-06-22).
+  #  Denna container gör inget (kör 'true' och avslutar) — den finns ENBART så att
+  #  build-net materialiseras vid 'up' och städas/återskapas vid 'down'/'up'
+  #  (självläkande). Den privilegierade build-runner hålls AVSIKTLIGT borta från
+  #  build-net; en avslutad busybox utan socket/hemligheter är ofarlig på nätet.
+  build-net-init:
+    image: busybox:latest@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["true"]
+    networks: [build-net]
+    restart: "no"
+
+  # ---- T-4, andra delen: npm-proxy — byggens ENDA väg ut (2026-11-22, LOGG #172) -----
+  #  build-net är internal. Proxyn sitter på build-net och npm-ut-net och släpper bara
+  #  igenom CONNECT till registry.npmjs.org:443 (./npm-proxy/proxy.py, bara standard-
+  #  biblioteket). TLS går hela vägen, så proxyn ser värdnamnet men aldrig innehållet.
+  #  Allt annat får 403 och loggas som NEKAT. Vaktens mall ger npm proxyn via miljön.
+  npm-proxy:
+    build: ./npm-proxy
+    image: forma-npm-proxy:local
+    environment:
+      NPM_PROXY_TILLATNA: "registry.npmjs.org"
+    networks: [build-net, npm-ut-net]   # aldrig formai-net: proxyn ska inte nå interna tjänster
+    user: "65534:65534"
+    cap_drop: [ALL]
+    security_opt:
+      - "no-new-privileges:true"
+    read_only: true
+    restart: unless-stopped
+    logging: *loggning
+    healthcheck:           # självläkningen (#166) startar om den om den slutar svara
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 3128), 2).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ---- Serverfunktioner: fn-gateway — funktionernas ENDA väg ut (2026-11-22) ------------
+  #  Varje anrop till en apps serverfunktion (./fn/<namn>) körs i en egen Deno-container på
+  #  fn-net (internal). Det enda den når är den här tjänsten, som bara släpper igenom
+  #  /_fn/<data|ai|extern|paminnelser|me>/… med körningens nyckel till app-sandbox, och bara
+  #  Authorization och Content-Type följer med (./fn-gateway/gateway.py, standardbiblioteket).
+  #  Inga hemligheter här: app-sandbox gör nyckeln till appen och användaren.
+  #  Rollback: stäng flaggan serverfunktioner på /admin/funktioner (inget körs då), eller ta
+  #  bort tjänsten och fn-net och kör up igen.
+  fn-gateway:
+    build: ./fn-gateway
+    image: forma-fn-gateway:local
+    environment:
+      FN_GATEWAY_UPPSTROMS: "http://app-sandbox:8090"
+    networks: [fn-net, formai-net]   # fn-net: nås av funktionerna · formai-net: når app-sandbox
+    user: "65534:65534"
+    cap_drop: [ALL]
+    security_opt:
+      - "no-new-privileges:true"
+    read_only: true
+    restart: unless-stopped
+    logging: *loggning
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8098), 2).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    labels:
+      # Driftlägets karta och självläkningen (#166) läser bara hälsan; ingen Traefik-route.
+      - "traefik.enable=false"
+
+  # ---- F-40-härdning: docker-socket-proxy — begränsad Docker-API-yta ----------
+  #  ENDA tjänsten som rör den riktiga socketen (read-only). build-runner pratar med
+  #  daemonen GENOM den här (DOCKER_HOST=tcp://docker-socket-proxy:2375) i stället för
+  #  rå socket. Tillåter bara container-livscykel + image/network-läsning; nekar EXEC,
+  #  SWARM, SECRETS, SYSTEM, BUILD, COMMIT m.m. Nås bara av runnern via socket-net.
+  #  F-SAK-12 (2026-11-21, LOGG #138): tecnativa-proxyn släppte igenom VARJE container-
+  #  create (POST=1), även --privileged med värdens / monterad = root på värden för den
+  #  som tar över build-runner. Ersatt av docker-vakt (./docker-vakt/vakt.py): bara
+  #  run/wait/logs/rm för forma-build-<hex>, och create-konfigurationen byggs av VAKTEN
+  #  ur en fast mall – klientens innehåll läses inte. Tjänstnamnet är kvar, så
+  #  build-runner och DOCKER_HOST är oförändrade. Värdena nedan MÅSTE vara samma som
+  #  build-runners (de beskriver samma mall).
+  docker-socket-proxy:
+    build: ./docker-vakt
+    image: forma-docker-vakt:local
+    environment:
+      BUILDBOX_IMAGE: "forma-buildbox:local"
+      BUILDWORK_VOLUME: "formai_buildwork"
+      BUILD_NET: "formai_build-net"
+      BUILD_UID: "1000"
+      BUILD_MEM: "4g"
+      BUILD_CPUS: "2"
+      VENDOR_HOST_DIR: "${VENDOR_HOST_DIR:-/opt/formai/vendor}"
+      # Serverfunktioner (2026-11-22): mallen för forma-fn-<hex> (vakt.mall_fn). Samma värden
+      # som build-runners FN_*. Imagen byggs separat: docker build -t forma-fnbox:local ./build-runner/fnbox
+      FN_IMAGE: "forma-fnbox:local"
+      FN_NET: "formai_fn-net"
+      FN_MEM: "128m"
+      FN_CPUS: "0.5"
+      FN_GATEWAY: "fn-gateway:8098"
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks: [socket-net]   # bara build-runner når den; exponeras aldrig på formai-net
+    cap_drop: [ALL]          # root behövs bara för att öppna socketen (ägare root)
+    security_opt:
+      - "no-new-privileges:true"
+    read_only: true
+    restart: unless-stopped
+    logging: *loggning
+    # Hälsokontroll (#214): /_ping svarar OK när vakten och Docker-socketen svarar.
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:2375/_ping', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+
+  # F-SAK-12: Traefik läser Docker-konfigurationen via en proxy som BARA kan läsa
+  # (POST=0). Förut hade Traefik den råa socketen (`:ro` på en socket skyddar inget:
+  # anropen är skrivande ändå) – den som tog över Traefik blev root på värden.
+  traefik-socket-proxy:
+    # Härdningslager (deploy/harda/traefik-socket-proxy, LOGG #163): tecnativa v0.5.0 +
+    # Alpine-uppdateringar. Provat 2026-11-21: samma svarskoder som 0.3.0 på 15 anrop (Traefiks
+    # läsningar 200, allt skrivande och images/volumes/exec/info 403) och 20/20 starter.
+    # Rollback: byt tillbaka till raden
+    #   image: tecnativa/docker-socket-proxy:0.3.0@sha256:9e4b9e7517a6b660f2cc903a19b257b1852d5b3344794e3ea334ff00ae677ac2
+    build:
+      context: ./deploy/harda/traefik-socket-proxy
+    image: formai-harda-traefik-socket-proxy:local
+    environment:
+      CONTAINERS: "1"        # Traefik: containrar + labels
+      NETWORKS: "1"          # Traefik: vilket nät en tjänst nås på
+      POST: "0"              # inga skrivande anrop alls
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [traefik-socket-net]
+    restart: unless-stopped
+    logging: *loggning
+    # Hälsokontroll (#214): /_ping är tillåtet för läsning och svarar OK.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "-T", "5", "http://127.0.0.1:2375/_ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+
+  # ---- F-40: build-runner — startar slängbara, hårdade byggcontainrar ---------
+  #  app-sandbox POSTar ett job_id; runnern kör en FAST docker-run-mall (buildbox) på
+  #  build-net med tom env, GENOM docker-socket-proxy (ingen rå socket). INGA
+  #  plattformshemligheter här — appinnehåll kan aldrig påverka docker-flaggorna.
+  build-runner:
+    # Kodgenomgången 2026-11-21 (F-DRI-02): kom inte upp själv efter omstart av värden.
+    restart: unless-stopped
+    logging: *loggning
+    security_opt:
+      - "no-new-privileges:true"   # F-SAK-12: ingen setuid-eskalering i containern
+    # F-SAK-12 (LOGG #138): ingen root. Runnern har inga volymer och pratar med Docker
+    # över tcp (docker-vakt), så den behöver varken root eller några capabilities.
+    user: "10002:10002"
+    cap_drop: [ALL]
+    build: ./build-runner
+    image: forma-build-runner:local
+    # Hälsokontroll (#214): runnern har ingen /health; vilket HTTP-svar som helst (även 404 på /)
+    # visar att den lever. Bara anslutningsfel och timeout räknas som fel.
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request, urllib.error\ntry:\n    urllib.request.urlopen('http://127.0.0.1:8099/', timeout=5)\nexcept urllib.error.HTTPError:\n    pass"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+    environment:
+      BUILD_RUNNER_TOKEN: "${BUILD_RUNNER_TOKEN}"     # delad hemlighet, bara app-sandbox↔runner
+      BUILDWORK_VOLUME: "formai_buildwork"  # <stack>_buildwork (verifierat 2026-06-22)
+      BUILDBOX_IMAGE: "forma-buildbox:local"          # byggs separat: docker build -t ... ./build-runner/buildbox
+      BUILD_NET: "formai_build-net"         # <stack>_build-net (verifierat 2026-06-22)
+      BUILD_UID: "1000"                               # matcha app-sandbox (appuser) — se Plan_F40 Fynd #2
+      BUILD_MEM: "4g"
+      BUILD_CPUS: "2"
+      BUILD_TIMEOUT_SEC: "600"
+      # HOSTens sökväg till ./vendor (delade bibliotek). Byggcontainern skapas via
+      # host-daemonen, så en container-intern sökväg hade gett en TOM mount utan felmed-
+      # delande. Rök-testet serverar /app/_vendor/ härifrån — annars faller varje app som
+      # laddar GeoGebra på ett fel som bara finns i byggmiljön. Tom = ingen mount.
+      VENDOR_HOST_DIR: "${VENDOR_HOST_DIR:-/opt/formai/vendor}"
+      DOCKER_HOST: "tcp://docker-socket-proxy:2375"   # pratar med daemonen GENOM proxyn
+      HOME: "/tmp"                                     # docker-klientens config (icke-root)
+      # Serverfunktioner (2026-11-22): /fn startar forma-fn-<hex>. Samma värden som vaktens FN_*.
+      FN_IMAGE: "forma-fnbox:local"
+      FN_NET: "formai_fn-net"
+      FN_MEM: "128m"
+      FN_CPUS: "0.5"
+      FN_GATEWAY: "fn-gateway:8098"
+      FN_TIMEOUT_SEC: "10"
+    networks: [formai-net, socket-net]   # formai-net: nås av app-sandbox · socket-net: når proxyn
+    depends_on: [docker-socket-proxy]
+    # Ingen rå /var/run/docker.sock längre — all Docker-åtkomst går via proxyn ovan.
+
+  # ---- F-40: app-sandbox — kör & SPARAR byggda appar (BYGGT 2026-06-07) ------
+  app-sandbox:
+    # Kodgenomgången 2026-11-21 (F-DRI-02): kom inte upp själv efter omstart av värden.
+    restart: unless-stopped
+    # Hälsokontroll (2026-11-23): /health svarar på ~10 ms utan databas eller inloggning.
+    # Traefik routar bara till friska containrar, och självläkningen startar om de som blir
+    # unhealthy (3 missar à 30 s). start_interval gör att containern blir frisk efter ~2 s.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
+    logging: *loggning
+    security_opt:
+      - "no-new-privileges:true"   # F-SAK-12: ingen setuid-eskalering i containern
+    build: ./app-sandbox
+    environment:
+      APPS_DIR: /apps
+      FORMAI_DOMAIN: "${FORMAI_DOMAIN:-formai.example}"
+      # Kommunprofil (adresser.py). Tomt = Exempelbys värden.
+      FORMAI_ORG_NAMN: "${FORMAI_ORG_NAMN:-}"
+      FORMAI_OPEN_MODEL: "${FORMAI_OPEN_MODEL:-}"
+      FORMAI_ORG_GENITIV: "${FORMAI_ORG_GENITIV:-}"
+      FORMAI_ORG_ORT: "${FORMAI_ORG_ORT:-}"
+      FORMAI_MEJLDOMANER: "${FORMAI_MEJLDOMANER:-}"
+      FORMAI_DRIFTLEVERANTOR: "${FORMAI_DRIFTLEVERANTOR:-}"
+      FORMAI_KARTA_MITT: "${FORMAI_KARTA_MITT:-}"
+      FORMAI_DATA_URL: "http://formai-data:8080"
+      FORMAI_DATA_MASTER_KEY: "${FORMAI_DATA_MASTER_KEY}"
+      MASTER_KEY: "${APP_SANDBOX_MASTER_KEY}"
+      IDLE_TTL_HOURS: "2"
+      # F-45: AI-proxy för byggda appar (./ai/chat + ./ai/embed). Nyckeln stannar
+      # serverside; appen anropar via åtkomstgrindat /app/<id>/ai/*.
+      GATEWAY_BASE_URL: "http://litellm:4000/v1"
+      GATEWAY_API_KEY: "${BOLT_VIRTUAL_KEY}"
+      # Pseudonym-salt: `user`-fältet i gateway-anropen bär en HMAC av användarens e-post,
+      # aldrig adressen (den skickas vidare till molnleverantören). Samma värde i policy
+      # och agent-fixer, annars splittras samma person på flera pseudonymer.
+      LLM_USER_SALT: "${LLM_USER_SALT:-}"
+      # F-11: efter publicering triggas policyns auto-klassning (best-effort).
+      POLICY_URL: "http://policy:8000"
+      # Påminnelser som appar lägger själva (./paminnelser) skickas av
+      # `python -m app.paminnelser_kor` via plattformens ENDA mejlväg — policyns
+      # /notify/mejl, samma som n8n. En app får aldrig en egen mejlkanal; då hade
+      # domänspärren varit ett löfte utan lås. ⚠️ En variabel i .env når inte
+      # containern om den inte står här (fällan från flödesbygget, LOGG 2026-09-16).
+      NOTIFY_TOKEN: "${NOTIFY_TOKEN:-}"
+      # F-40: bygget (npm install, vite build, rök-test) körs ISOLERAT via build-runner.
+      # T-2 (2026-11-23): ingen npm HÄR längre. `npm audit` körs i byggboxen (build.sh) och
+      # förkontrollen frågar registrets HTTP-API (npmregistry.py). Imagen saknar Node.
+      # Tak på samtidiga byggen + kö (ANALYS_Samtidiga_anvandare.md). 2 är valt mot
+      # hårdvaran: 6 vCPU, varje byggcontainer får `--cpus 2`, och ollama tar ~3 kärnor
+      # medan den genererar. Höj vid uppskalning — ingen kodändring behövs.
+      BUILD_CONCURRENCY: "${BUILD_CONCURRENCY:-2}"
+      BUILD_RUNNER_URL: "http://build-runner:8099"
+      BUILD_RUNNER_TOKEN: "${BUILD_RUNNER_TOKEN}"
+      BUILDWORK_DIR: /buildwork
+      # ./extern (2026-11-20): läsande proxy mot källorna i config/externa_kallor.yaml, för
+      # alla appar klassade öppen (beslut). "av" stänger den utan kodändring.
+      EXTERN_PROXY: "${EXTERN_PROXY:-pa}"
+    volumes:
+      - projekt:/apps                  # appkod + tillstånd sparas (överlever omstart)
+      - buildwork:/buildwork           # F-40 — stegar källkod hit + läser dist härifrån
+      # Delade tredjepartsbibliotek (GeoGebra) som appar laddar LOKALT via
+      # /app/_vendor/... — så script-src kan förbli 'self'. Read-only: fylls av
+      # scripts/hamta_geogebra.py på servern, aldrig av en app eller ett bygge.
+      # Saknas katalogen serveras 404 på /_vendor och allt annat fungerar som förut.
+      - ./vendor:/vendor:ro
+      # Kopplingar (pilot 2026-10-05, app/kopplingar.py): konfigurationen från repot och
+      # nycklarna som FILER från värden — båda skrivskyddade. secrets/ är git-ignorerad.
+      - ./config/kopplingar.yaml:/config/kopplingar.yaml:ro
+      - ./secrets/kopplingar:/run/kopplingar:ro
+      # Externa API:er (./extern): katalogen ur repot. Källor med nyckel behöver också
+      # `./secrets/extern:/run/extern:ro` — läggs till när den första sådana källan kommer.
+      - ./config/externa_kallor.yaml:/config/externa_kallor.yaml:ro
+    # pii-net: app-sandbox maskar PII lokalt före moln-anrop (se app/pii.py) i stället
+    # för via gateway-guardrailen, som buffrar hela strömmen. Nätet är internal: true
+    # (noll egress) och ger bara åtkomst till Presidio-sidecarsen.
+    networks: [formai-net, pii-net]      # når formai-data + build-runner + Presidio; nås av Traefik
+    depends_on: [formai-data, build-runner]
+    labels:
+      - "traefik.enable=true"
+      # OBS slash: `/app/` (INTE `/app`). Prefixet `/app` matchar ÄVEN `/apps`, vilket
+      # vid B8-cutover skulle kapa forma-ui:s admin-API `/apps/{id}/generate` (admin-nyckel
+      # injiceras av forma-ui:s nginx) och skicka det hit utan nyckel → trasig generering.
+      # `/app/` matchar preview (`/app/<id>/` + ./ai + ./data) men släpper `/apps*` vidare
+      # till forma-ui. Säkert redan före cutover: bart `/app` och `/apps` används ej här idag.
+      # Se PLAN_B8_cutover_handoff.md §4.
+      - "traefik.http.routers.apps.rule=Host(`forma.${FORMAI_DOMAIN:-formai.example}`) && PathPrefix(`/app/`)"
+      # F-43: åtkomstgrind — bara ägaren + admin-godkända delningar når en app som
+      # har en ägare. Appar utan ägare är öppna för alla inloggade (bakåtkompat).
+      # Identitet via Cloudflare Access-headern; grinden failar öppet utan identitet.
+      - "traefik.http.routers.apps.middlewares=strip-identity@docker,app-access@docker"
+      - "traefik.http.middlewares.app-access.forwardauth.address=http://app-sandbox:8090/access/gate"
+      - "traefik.http.middlewares.app-access.forwardauth.trustForwardHeader=true"
+      - "traefik.http.routers.apps.service=apps"
+      # EGET URSPRUNG (F-SAK-06, app-sandbox/app/ursprung.py): varje app bor på
+      # <etikett>-app.<domän>. forma/…/app/<id>/ svarar 302 dit (app-sandbox). Grinden ser
+      # till att en appvärd bara serverar sin egen app. Ingen annan tjänst routas på
+      # appvärdarna – /apps, /shares, /obs (forma-ui lägger på master-nyckeln där) och
+      # policy finns inte ens på dem. DNS: *.<domän> → tunneln (LOGG #137).
+      - "traefik.http.routers.apps-ursprung.rule=HostRegexp(`^[a-z0-9-]+-app\\.${FORMAI_DOMAIN:-formai.example}$$`)"
+      - "traefik.http.routers.apps-ursprung.middlewares=strip-identity@docker,app-access@docker"
+      - "traefik.http.routers.apps-ursprung.service=apps"
+      # Samma site: SSO-cookien (domän .<domän>) följer med anrop från en appvärd till
+      # plattformen. Svaret går inte att läsa (annat ursprung), men ett POST kunde ändra
+      # något. Därför nekas varje anrop med Origin från en appvärd mot en plattformsvärd
+      # (403 via ipallowlist som ingen matchar), före alla andra routrar.
+      - "traefik.http.routers.app-origin-nekad.rule=HeaderRegexp(`Origin`, `^https://[a-z0-9-]+-app\\.${FORMAI_DOMAIN:-formai.example}$$`) && !HostRegexp(`^[a-z0-9-]+-app\\.${FORMAI_DOMAIN:-formai.example}$$`)"
+      - "traefik.http.routers.app-origin-nekad.priority=100000"
+      - "traefik.http.routers.app-origin-nekad.middlewares=strip-identity@docker,neka-allt@docker"
+      - "traefik.http.routers.app-origin-nekad.service=apps"
+      - "traefik.http.middlewares.neka-allt.ipallowlist.sourcerange=255.255.255.255/32"
+      - "traefik.http.services.apps.loadbalancer.server.port=8090"
+      # ⚠️ Två nät: säg åt Traefik vilket. Utan raden valde Traefik ibland pii-net-adressen
+      # (internal, Traefik ligger inte där) → 30 s väntan → 504 "Gateway time-out" i
+      # Cloudflare när en användare öppnade sin app. 13 gånger 2026-10-02 (en pilotanvändare).
+      - "traefik.docker.network=formai_formai-net"
+    # Serverar statiska byggda appar + proxar data till formai-data (nyckel serverside).
+    # Per-app container-isolering (eget app-net utan egress, non-root workload)
+    # tillkommer vid hårdning — se README/Funktionsgap F-40.
+
+  # ===========================================================================
+  #  VALFRI SKALA-UPP (ej nödvändig i piloten — embeddings-tjänsten nedan är BYGGD/aktiv)
+  #  postgres-rag (pgvector): byt policys lokala SQLite-vektorlager mot pgvector vid
+  #  större korpus. Avkommentera då även volymen 'ragdata' ovan.
+  # ===========================================================================
+  #
+  # ---- F-33: postgres-rag — pgvector för KÄNSLIG RAG (lokalt, ingen egress) --
+  # postgres-rag:
+  #   image: pgvector/pgvector:pg16
+  #   environment:
+  #     POSTGRES_DB: rag
+  #     POSTGRES_USER: rag
+  #     POSTGRES_PASSWORD: "${RAG_DB_PASSWORD}"
+  #   volumes:
+  #     - ragdata:/var/lib/postgresql/data
+  #   networks: [formai-net]
+  #   # SKILD från plattformens 'postgres'. Endast policy-tjänsten pratar med den.
+  #
+  # ---- F-33: embeddings — LOKAL embeddings-modell (multilingual-e5-large, CPU) BYGGT
+  embeddings:
+    # Kodgenomgången 2026-11-21 (F-DRI-02): kom inte upp själv efter omstart av värden.
+    restart: unless-stopped
+    logging: *loggning
+    # Härdningslager (deploy/harda/embeddings, LOGG #165): Debian-uppdateringar. Provat 2026-11-21:
+    # 20/20 starter på internt nät med skrivskyddad modellvolym, vektorerna bit för bit identiska.
+    # Rollback: byt tillbaka till raden
+    #   image: ghcr.io/huggingface/text-embeddings-inference:cpu-latest@sha256:492506e6a76ce6d0fd834a49f69bee4134f5b37de06052519d358a3d5387434d
+    build:
+      context: ./deploy/harda/embeddings
+    image: formai-harda-embeddings:local
+    command: ["--model-id", "intfloat/multilingual-e5-large"]
+    volumes:
+      - models:/data
+    networks: [formai-net]
+    # Hälsokontroll (#214): TEI:s /health blir 200 först när modellen är laddad (på CPU).
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-m", "5", "-o", "/dev/null", "http://127.0.0.1:80/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 300s
+      start_interval: 5s
+    # CPU-only (INGEN gpu-reservation) → ingen VRAM-konflikt med vLLM på L4.
+    # OpenAI-kompatibelt /v1/embeddings internt (TEI); modellen 'formai-embed' i litellm/config.yaml.
+
+  # ---- MÖTES-AI: transkribering (KB-Whisper, svensk-tränad, CPU) -------------
+  #  BÄST SVENSKA: KB-Whisper (KBLab / Kungliga biblioteket) — Whisper finjusterad på
+  #  ~50 000 h svenska, klart bättre svensk WER än OpenAI Whisper. Körs via
+  #  faster-whisper (CTranslate2, int8) på CPU → snabbt och får plats UTAN GPU
+  #  (L4:ans 24 GB är upptaget av Qwen-27B). GPU-kort i Fas 2-3 för mer fart.
+  #  VERIFIERAT 2026-08-17: API:t är OpenAI-kompatibelt — POST /v1/audio/transcriptions
+  #  (INTE /transcribe). Imagen lyssnar som standard på 8000, men policy och mallarna
+  #  antog 9000 → "connection refused" och NOLL transkriberingar sedan installationen.
+  #  Fixat genom att sätta UVICORN_PORT nedan; 9000 gäller nu i hela stacken.
+  whisper:
+    # Kodgenomgången 2026-11-21 (F-DRI-02): kom inte upp själv efter omstart av värden.
+    restart: unless-stopped
+    logging: *loggning
+    # speaches = samma projekt som fedirz/faster-whisper-server, omdöpt när det växte
+    # (STT via faster-whisper + TTS). Uppgraderat 2026-08-17 från den övergivna
+    # fedirz-imagen. Samma env-namn (WHISPER__*) och samma OpenAI-kompatibla API.
+    # Härdningslager (deploy/harda/whisper, LOGG #165): gradio/pillow bort, webbgränssnittet av,
+    # låsta Python-paket. Första versionen startade inte (pyOpenSSL mot cryptography 50) – fångat i
+    # provet. Provat 2026-11-21: 20/20 starter, samma transkribering som drift på rundturernas ljud.
+    # Rollback: byt tillbaka till raden
+    #   image: ghcr.io/speaches-ai/speaches:latest-cpu@sha256:21e3df06d842fb7802ab470dd77c25f0e8c0d22950e8d8c6ae886e851af53ef8
+    build:
+      context: ./deploy/harda/whisper
+    image: formai-harda-whisper:local
+    environment:
+      # KB-Whisper large i CTranslate2-format (det faster-whisper kräver). speaches vägrar
+      # transformers-formatet i KBLab:s egna repo ("Model ... is not supported"), och
+      # `-ct2` är den konvertering som finns i speaches modellregister. Samma vikter,
+      # bara annat filformat. 'kb-whisper-medium-ct2' = mer fart, något sämre WER.
+      WHISPER__MODEL: PierreMesure/kb-whisper-large-ct2
+      WHISPER__COMPUTE_TYPE: int8                       # snabbt på CPU
+      UVICORN_PORT: "9000"                              # imagens default är 8000 — resten av stacken vill 9000
+      # Modellvikterna i volymen — annars laddas de ner igen (~3 GB) vid varje recreate.
+      # speaches auto-hämtar INTE vid första anropet: nya modeller måste hämtas med
+      # `POST /v1/models/<repo>` (annars 500 CacheNotFound / 404 not supported).
+      HF_HOME: /data/hf
+      HF_HUB_CACHE: /data/hf/hub
+    volumes:
+      - models:/data            # modellcache (delas med övriga modellvikter)
+    networks: [formai-net]
+    # Hälsokontroll (#214): port 9000 (UVICORN_PORT ovan), inte imagens 8000.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-m", "5", "-o", "/dev/null", "http://127.0.0.1:9000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 180s
+      start_interval: 5s
+    # Internt på :9000 — exponeras ej. Anropas av policy (/transkribering) och av byggda
+    # appar via app-sandbox-proxyn ./ai/transcribe (appen i webbläsaren kan inte nå
+    # whisper själv: CSP connect-src 'self').
+    # Diarization (vem sa vad) finns INTE — kräver pyannote.audio som sidovagn (ej installerad).
+    # Svaret innehåller därför text + segments[{start,end,text}], utan 'speaker'.
+
+# =============================================================================
+#  FAS 2 — styrsystem som läggs till (avstängda/ej med i pilot):
+#   1. Egress-spärr: brandväggs-/nätverksregel så bara `litellm` når moln-API:er.
+#   2. Presidio-guardrail: pre-call-hook i litellm/config.yaml (PII-skanning).
+#   3. DPIA-grind: cloud_enabled-flagga + per-nyckel modellåtkomst (klassning).
+#  Se litellm/config.yaml och README för exakta rader.
+# =============================================================================

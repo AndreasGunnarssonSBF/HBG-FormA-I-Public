@@ -1,0 +1,70 @@
+# =============================================================================
+#  Bias-kontroll — rättvisa för appar som påverkar människor
+#  (Digital Ethics: rättvisa. Testa för och åtgärda bias.)
+#
+#  Hur det används:
+#   - bias.py avgör om en app FATTAR/STÖDJER beslut om människor (beslutssignaler).
+#     Endast då krävs en full bias-bedömning.
+#   - Deploy-grinden flaggar (samma granskningsflöde som röda linjer/transparens)
+#     en sådan app som saknar bias-bedömning.
+#   - Checklistan nedan styr vilka frågor en bedömning ska besvara; bedömningen
+#     lagras och syns i AI-registret.
+#
+#  enforce: false i piloten → flagga för granskning men blockera inte deploy.
+# =============================================================================
+
+version: "1.0"
+enforce: false
+
+# Signaler om att appen fattar eller stödjer BESLUT.
+beslutssignaler:
+  - "beslut"
+  - "bedöm"
+  - "bedömning"
+  - "prioritera"
+  - "rangordna"
+  - "urval"
+  - "tilldela"
+  - "poängsätt"
+  - "poäng"
+  - "rekommendera"
+  - "matcha"
+  - "sortera"
+  - "godkänn"
+  - "neka"
+  - "avslå"
+  - "riskbedömning"
+  - "screening"
+  - "antagning"
+  - "placering"
+  - "betyg"
+
+# Signaler om att det rör människor (stärker bedömningen).
+personsignaler:
+  - "elev"
+  - "sökande"
+  - "medborgare"
+  - "invånare"
+  - "anställd"
+  - "brukare"
+  - "patient"
+  - "barn"
+  - "person"
+  - "individ"
+  - "klient"
+  - "sökande"
+
+# Checklistans dimensioner — frågor en bias-bedömning ska besvara.
+checklista:
+  - id: grupper
+    fraga: "Vilka grupper kan påverkas (ålder, kön, etnicitet, funktionsnedsättning, socioekonomi, språk)?"
+  - id: underlag
+    fraga: "Vilken data används som underlag för beslutet/förslaget?"
+  - id: risker
+    fraga: "Vilka snedvridningar (bias) kan uppstå och vem kan missgynnas?"
+  - id: testning
+    fraga: "Hur testas och följs rättvisa (t.ex. utfall per grupp)?"
+  - id: atgard
+    fraga: "Vad händer om bias upptäcks över en acceptabel tröskel?"
+  - id: kontroll
+    fraga: "Hur säkras mänsklig kontroll och möjlighet att överklaga?"

@@ -1,0 +1,46 @@
+# EXEMPEL — avstängd (aktiv: false). Visar forskningskällan (OpenAlex) och formatet
+# "signal". Kopiera filen, byt id (måste vara samma som filnamnet), ägare, frågor och
+# mottagare, och sätt aktiv: true.
+#
+# OpenAlex är öppet och gratis (~250 miljoner verk). `sok` är en fritextsökning; motorn
+# hämtar de senaste 30 dagarnas publikationer, nyast först. Sätt gärna
+# BEVAKNING_OPENALEX_MAILTO i .env — då hamnar anropen i OpenAlex "polite pool".
+#
+# Prova utan att något skickas:
+#   docker exec formai-policy-1 python -m app.bevakning_kor --profil=exempel_forskning --torr
+
+id: exempel_forskning
+namn: Forskning om AI i offentlig sektor
+aktiv: false
+agare: fornamn.efternamn@exempel.se
+klass: oppen
+kadens: veckovis        # måndagar
+format: signal
+mottagare:
+  - fornamn.efternamn@exempel.se
+
+kallor:
+  - { namn: "OpenAlex: generativ AI offentlig sektor", typ: openalex, tak: 15, sok: "generative AI public sector" }
+  - { namn: "OpenAlex: AI kommuner",                   typ: openalex, tak: 10, sok: "artificial intelligence municipalities" }
+  - { namn: "OpenAlex: omvärldsbevakning",             typ: openalex, tak: 10, sok: "environmental scanning public administration" }
+
+urval:
+  modell: formai-cloud
+  troskel: 70
+  max_traffar: 6
+  sats: 20
+  max_tokens: 6000
+  reasoning_effort: low
+  # Generate-Knowledge-First (LTH-examensarbetet om just Exempelby): låt modellen först
+  # lista fakta ur posten och SEDAN bedöma. Gav bäst faktakonsistens av fyra promptvarianter.
+  prompt: |
+    Du bevakar ny forskning åt Exempelby kommuns AI-strateg. Frågan är: vad säger ny forskning om hur kommuner och offentlig förvaltning kan använda generativ AI ansvarsfullt och med nytta?
+
+    DAGENS DATUM: {idag}. Varje post är märkt med sitt publiceringsdatum.
+
+    Gör så här för varje post: skriv först för dig själv ner vad studien faktiskt undersökte och fann (bara det som står i posten). Bedöm SEDAN hur relevant den är för frågan ovan. Hitta inte på resultat som inte står i posten.
+
+    Svara ENBART med en JSON-array. Ingen text före eller efter. Ta bara med poster med relevans 50 eller mer. Varje objekt:
+    {"titel":"","kalla":"","publicerad":"","relevans":0-100,"varfor":"en mening om vad studien fann och varför det spelar roll för oss","lank":""}
+
+    Relevans: 90+ = direkt användbart för en kommun nu. 70-89 = tydligt relevant. 50-69 = i utkanten. Hittar du inget relevant, svara med [].

@@ -1,0 +1,179 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   FormA(I) — designtokens
+
+   Standardpaletten (byt den i config/profil/palett.json), mappad till gränssnittets roller.
+    Bytt 2026-09-09 från den neutralgrå v3-paletten med
+   bordeaux-accent: den var vald för att se disciplinerad ut, den här är vald för
+   att vara organisationens och för att klara WCAG 2.1 AA med uppmätt marginal.
+
+   Tjänsten omfattas av DOS-lagen. Uppmätta kontrastvärden står i kommentaren
+   efter varje rad — ändra inte ett värde utan att mäta om det.
+
+   Formen: värdena ligger som rgb-KANALER (inte hex) därför att Tailwinds
+   /opacity-modifierare (`bg-bris/60`) kräver det. Hex-värdet står i kommentaren.
+
+   Bara Vitsippa, Bris, Sommar, Rhododendron och Kuling får tonas; övriga
+   palettfärger ligger på 100 %.
+   ═══════════════════════════════════════════════════════════════════════════ */
+:root {
+  color-scheme: light;
+
+  /* ── Ytor ──────────────────────────────────────────────────────────────── */
+  --paper: 246 245 242;        /* #F6F5F2  Kuling 22 %   varm sidbakgrund     */
+  --surface: 255 255 255;      /* #FFFFFF  vit           paneler och kort     */
+  --surface-2: 238 237 232;    /* #EEEDE8  Kuling 38 %   nedsänkt yta         */
+
+  /* ── Text ──────────────────────────────────────────────────────────────── */
+  --ink: 27 54 93;             /* #1B365D  Vintersund    11,1:1 mot papper    */
+  --ink-2: 82 102 130;         /* #526682  Vintersund 75 %  5,4:1 mot papper  */
+  --ink-3: 97 115 141;         /* #61738D  Vintersund 68 %  4,4:1 — EJ brödtext */
+
+  /* ── Linjer ────────────────────────────────────────────────────────────── */
+  --line: 229 224 218;         /* #E5E0DA  Storm 45 %    avdelare             */
+  --line-2: 213 204 195;       /* #D5CCC3  Storm 72 %    fältkanter           */
+
+  /* ── Primär handling ───────────────────────────────────────────────────── */
+  --accent: 27 54 93;          /* #1B365D  Vintersund    vit text 12,1:1      */
+  --accent-dk: 18 36 61;       /* #12243D  mörkad        ENDAST hover         */
+  --on-accent: 255 255 255;    /* text PÅ accent: vit, 12,1:1                 */
+  /* Bandet (huvudmenyn, hjältarna): ALLTID mörkt, i båda lägena — texten där är vit.
+     Skilt från --accent därför att accenten blir ljus i mörkt läge. */
+  --band: 27 54 93;            /* #1B365D  Vintersund    vit text 12,1:1      */
+  --band-dk: 18 36 61;         /* #12243D                                     */
+  --bris: 234 241 249;       /* #EAF1F9  Bris 35 %     info, text 10,7:1    */
+  --bris-solid: 195 215 238;   /* #C3D7EE  Bris 100 %    chips, vald mall     */
+
+  /* ── Pågår ─────────────────────────────────────────────────────────────── */
+  --sommar-bg: 252 249 208;    /* #FCF9D0  Sommar 30 %   botten               */
+  --sommar-dot: 227 82 5;      /* #E35205  Sol           prick, 3,8:1 som UI  */
+  --sommar-line: 239 217 168;  /* #EFD9A8  Sommar-ton    kant på gul yta      */
+
+  /* ── Klart ─────────────────────────────────────────────────────────────── */
+  --gran: 0 132 61;            /* #00843D  Pålsjö        4,6:1 mot sin botten */
+  --gran-bg: 246 251 230;      /* #F6FBE6  Vitsippa 22 % botten               */
+  --gran-line: 184 224 200;    /* #B8E0C8  Vitsippa-ton  kant på grön yta     */
+
+  /* ── Fel och stopp ─────────────────────────────────────────────────────── */
+  --tegel: 118 35 47;          /* #76232F  Tegel  8,9:1 mot botten */
+  --tegel-bg: 254 235 239;     /* #FEEBEF  Rhododendron 30 %  botten          */
+  --tegel-line: 250 187 203;   /* #FABBCB  Rhododendron       kant på röd yta */
+  --farled: 218 41 28;         /* #DA291C  Farled        radera, vit text 4,9 */
+
+  /* ── Markering i användarens text ──────────────────────────────────────── */
+  --mark: 250 243 160;         /* #FAF3A0  Sommar 60 %   text ovanpå 10,6:1   */
+  --mark-stop: 252 218 226;    /* #FCDAE2  Rhododendron 55 %  text ovanpå 9,4:1 */
+
+  --focus: 27 54 93;           /* fokusring — Vintersund                      */
+}
+
+/* Mörkt läge. Paletten är definierad för ljus botten, så det här är en
+   HÄRLEDNING, inte organisationens egna värden: Vintersund som grundyta, papperets roll
+   tas av den mörkaste tonen, och texten vänds till Bris-tonerna. Accenten kan
+   inte vara Vintersund på Vintersund — där bär Bris 100 % handlingen i stället
+   (mörk text ovanpå, 8,6:1). Röd/grön/gul behåller sina KULÖRER men får ljusare
+   toner, annars faller de under 4,5:1 mot mörk botten. */
+html.dark {
+  color-scheme: dark;
+
+  --paper: 15 26 43;           /* #0F1A2B  Vintersund mörkad — sidbakgrund    */
+  --surface: 23 39 63;         /* #17273F  paneler och kort                   */
+  --surface-2: 32 52 82;       /* #203452  nedsänkt yta                       */
+
+  --ink: 233 239 247;          /* #E9EFF7  13,4:1 mot #0F1A2B                 */
+  --ink-2: 178 196 220;        /* #B2C4DC   8,0:1 mot #0F1A2B                 */
+  --ink-3: 143 165 195;        /* #8FA5C3   5,3:1 — fortfarande ej brödtext   */
+
+  --line: 44 66 99;            /* #2C4263  avdelare                           */
+  --line-2: 60 86 125;         /* #3C567D  fältkanter                         */
+
+  --accent: 195 215 238;       /* #C3D7EE  Bris 100 % — bär handlingen här    */
+  --accent-dk: 224 234 246;    /* #E0EAF6  hover (ljusare, inte mörkare)      */
+  /* ⚠️ Text på accent MÅSTE vara mörk här. Vit på Bris gav 1,5:1 — huvudmenyn och
+     knapparna var oläsliga i mörkt läge (anmält av användare 2026-10-02). */
+  --on-accent: 15 26 43;       /* #0F1A2B  11,9:1 mot #C3D7EE, 14,4:1 mot hover */
+  /* Bandet förblir Vintersund — mörkt nog för vit text (12,1:1) och ändå skilt
+     från sidbakgrunden #0F1A2B. */
+  --band: 27 54 93;            /* #1B365D                                     */
+  --band-dk: 18 36 61;         /* #12243D                                     */
+  --bris: 32 52 82;            /* mörk infoyta i stället för ljusblå          */
+  --bris-solid: 47 74 114;     /* #2F4A72  chips                              */
+
+  --sommar-bg: 61 52 12;       /* dämpad gul botten                           */
+  --sommar-dot: 255 149 84;    /* #FF9554  4,9:1 mot mörk botten              */
+  --sommar-line: 92 78 22;     /* kant på den mörka gula bottnen             */
+
+  --gran: 92 214 141;          /* #5CD68D  8,3:1 mot #0F1A2B                  */
+  --gran-bg: 20 51 34;         /* mörk grön botten                            */
+  --gran-line: 34 82 55;       /* kant på den mörka gröna bottnen            */
+
+  --tegel: 244 169 184;        /* #F4A9B8  8,1:1 — Rhododendron som feltext   */
+  --tegel-bg: 63 25 33;        /* mörk röd botten                             */
+  --tegel-line: 96 42 53;      /* kant på den mörka röda bottnen             */
+  --farled: 255 122 110;       /* #FF7A6E  5,6:1 mot mörk botten              */
+
+  --mark: 71 61 15;
+  --mark-stop: 74 34 44;
+
+  --focus: 195 215 238;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: rgb(var(--paper));
+  color: rgb(var(--ink));
+  /* ett eget rubriktypsnitt finns installerat på organisationens datorer och används då
+     automatiskt för rubriker. Roboto serveras från egen server (@fontsource/roboto, main.tsx);
+     faller den bort får vi systemets sans — layouten håller ändå. */
+  font-family: Roboto, system-ui, -apple-system, 'Segoe UI', Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+  font-family:  Archivo, Roboto, system-ui, sans-serif;
+}
+
+/* Literala bg-white-ytor (kort) följer surface-token i mörkt läge. */
+html.dark .bg-white {
+  background-color: rgb(var(--surface));
+}
+
+/* B6 a11y (WCAG 2.1 AA / DOS-lagen): synlig fokusindikator för tangentbords-
+   användare. :focus-visible → musklick ger ingen ring, Tab-navigering gör det. */
+:focus-visible {
+  outline: 2px solid rgb(var(--focus));
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Inaktiv skickknapp: `disabled:opacity-50` på en ljus yta gav ~2,2:1 och pekades
+   ut i UX-genomgången. Låt i stället knappen behålla full opacitet och byta till
+   en dämpad — men läsbar — yta. 4,6:1 mot vitt i ljust läge. */
+button:disabled,
+button[aria-disabled='true'] {
+  cursor: not-allowed;
+}
+
+/* B6 a11y: respektera prefers-reduced-motion — stäng av animationer/övergångar för
+   användare som bett om det (vestibulära besvär). WCAG 2.3.3 (AAA) men billig vinst. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,47 @@
+# =============================================================================
+#  Transparensmärkning — AI-genererat innehåll och bilder ska märkas
+#  (Digital Ethics: transparens. Lagnära — EU AI Act art. 50 transparenskrav.)
+#
+#  Hur det används:
+#   - transparency.py läser standardtexterna nedan.
+#   - Bilder som genereras via gatewayen märks AUTOMATISKT (synlig etikett +
+#     inbäddad metadata) och får en standardiserad upplysningstext.
+#   - Deploy-grinden flaggar (samma granskningsflöde som röda linjer/klassning)
+#     en app som genererar AI-innehåll men inte beskrivit hur det märks.
+#   - MCP-verktyget get_transparency_guidance ger app-byggaren (bolt.diy) en
+#     färdig kodsnutt så att märkningen "följer med" in i byggda appar.
+#
+#  enforce: false i piloten → flagga för granskning men blockera inte deploy.
+#  Versionera vid ändring (höj 'version').
+# =============================================================================
+
+version: "1.0"
+enforce: false
+
+# Standardtexter (klarspråk, svenska).
+upplysning: "Innehåll i den här appen kan vara helt eller delvis AI-genererat. Granska alltid innan du litar på det."
+bild_etikett: "AI-genererad bild"
+metadata_tagg: "AI-generated; FormA(I); Exempelby kommun"
+
+# Ord i en app-beskrivning som indikerar att appen GENERERAR innehåll (då krävs märkning).
+genererande_signaler:
+  - "genererar"
+  - "generera text"
+  - "skapar text"
+  - "skapa bild"
+  - "skapar bild"
+  - "genererar bild"
+  - "bildgenerering"
+  - "ai-bild"
+  - "sammanfattar"
+  - "sammanfattning"
+  - "formulerar"
+  - "skriver åt"
+  - "skriver svar"
+  - "utkast"
+  - "förslag på text"
+  - "chatt"
+  - "chatbot"
+  - "svarar på frågor"
+  - "översätter"
+  - "skapar innehåll"

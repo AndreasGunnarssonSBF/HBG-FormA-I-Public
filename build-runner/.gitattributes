@@ -1,0 +1,7 @@
+# Allt här körs i Linux-containrar → tvinga LF. CRLF i build.sh ger 'bad interpreter';
+# CRLF i Dockerfile kan bryta '\'-radfortsättningar.
+*.sh       text eol=lf
+*.mjs      text eol=lf
+*.py       text eol=lf
+Dockerfile text eol=lf
+build.sh   text eol=lf

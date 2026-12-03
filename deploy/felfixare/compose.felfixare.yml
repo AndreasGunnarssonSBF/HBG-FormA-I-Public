@@ -1,0 +1,130 @@
+# =============================================================================
+#  Överlägg — AI-felfixare (agent-fixer) på fix.formai.example.
+#  Lägger BARA till en NY container. Rör INTE app-sandbox/forma-ui/bolt.
+#
+#     docker compose -f docker-compose.yml -f deploy/felfixare/compose.felfixare.yml \
+#                    up -d --build agent-fixer
+#
+#  DNS (CNAME → tunnel) + tunnel-ingress (fix.formai.example → http://localhost:80) + denna
+#  Traefik-router lades till 2026-07-01 EFTER att motorn verifierats med en riktig e2e-körning
+#  (worktree → formai-frontier → grön grind → PR #1, se PLAN_AI_felfixare.md).
+#  Access-appen finns redan (fix.formai.example, allow ENDAST fornamn.efternamn@exempel.se).
+#
+#  FÖRKRAV i .env på servern (interpoleras vid compose-parse, ej i repo):
+#    GITHUB_TOKEN         — redan på plats (2026-07-01), fine-grained, repo formai, Contents+PR RW
+#    FIXER_VIRTUAL_KEY    — SKAPAS separat via POST /key/generate mot litellm (models=[formai-frontier],
+#                           max_budget satt) — INTE samma nyckel som LITELLM_MASTER_KEY/BOLT_VIRTUAL_KEY,
+#                           så felfixaren har egen budget/loggning skild från byggflödet.
+#  FIXER_AUTO_DEPLOY är AV (false) tills en verifierad skarp körning gjorts (se app/deploy.py).
+#  FIXER_DEPLOY_SSH_* lämnas OSATTA tills den forcerade deploy-nyckeln är installerad på
+#  servern (scripts/felfixare_deploy.sh) — utan dem hoppar deploy-steget bara över sig
+#  själv (loggat), motorn fungerar ändå fullt ut i "föreslå + PR"-läge.
+# =============================================================================
+
+services:
+
+  agent-fixer:
+    build:
+      context: ./agent-fixer
+    image: formai-agent-fixer:local
+    restart: unless-stopped
+    # Hälsokontroll (2026-11-23): /health svarar på ~10 ms utan databas eller inloggning.
+    # Traefik routar bara till friska containrar, och självläkningen startar om de som blir
+    # unhealthy (3 missar à 30 s). start_interval gör att containern blir frisk efter ~2 s.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
+    # F-SAK-12 (LOGG #139): ingen root (USER 1000 i Dockerfilen = värdens ubuntu), inga
+    # capabilities, ingen setuid-eskalering. felfixare-data och rotägda filer i
+    # /opt/formai/.git chownades till 1000 i samma deploy.
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt:
+      - "no-new-privileges:true"
+    logging: {driver: json-file, options: {max-size: "20m", max-file: "5"}}   # F-DRI-03: loggtak
+    environment:
+      FIXER_DATA: /data
+      FIXER_REPO_DIR: /repo
+      FIXER_WORKTREES_DIR: /data/worktrees
+      # INNESLUTNING AV AGENTENS run_cmd (genomlysningen 2026-09-08, fynd #1).
+      # Agentens kommandon körs som oprivilegierad uid med en avlövad miljö. Går
+      # rättigheterna inte att släppa ska verktyget VÄGRA i stället för att köra som
+      # root — annars är inneslutningen borta utan att någon märker det.
+      # `.env` på hosten är 0600 och ägs av ubuntu → uid 65534 kan inte läsa den.
+      FIXER_REQUIRE_DROP: "1"
+      FIXER_CMD_UID: "65534"
+      FIXER_CMD_GID: "65534"
+      GATEWAY_BASE_URL: "http://litellm:4000/v1"
+      GATEWAY_API_KEY: "${FIXER_VIRTUAL_KEY}"      # chat: scopead nyckel (ENDAST formai-frontier), ALDRIG master-nyckeln
+      # Modell-status-panelen läser budget/hälsa via de virtuella nycklarnas EGNA /key/info
+      # (ingen master-nyckel behövs). Bolt-nyckeln ger den STORA budgeten (öppna lanen, $200).
+      FIXER_STATUS_BOLT_KEY: "${BOLT_VIRTUAL_KEY}"
+      # Pseudonym-salt för kostnad per person i spend-loggen (samma värde i alla tjänster).
+      LLM_USER_SALT: "${LLM_USER_SALT:-}"
+      FIXER_MODEL: "formai-frontier"
+      FORMAI_DOMAIN: "${FORMAI_DOMAIN:-formai.example}"
+      # Kommunprofil (adresser.py). Tomt = Exempelbys värden.
+      FORMAI_ORG_NAMN: "${FORMAI_ORG_NAMN:-}"
+      FORMAI_ORG_GENITIV: "${FORMAI_ORG_GENITIV:-}"
+      FORMAI_ORG_ORT: "${FORMAI_ORG_ORT:-}"
+      FORMAI_MEJLDOMANER: "${FORMAI_MEJLDOMANER:-}"
+      FORMAI_DRIFTLEVERANTOR: "${FORMAI_DRIFTLEVERANTOR:-}"
+      FORMAI_KARTA_MITT: "${FORMAI_KARTA_MITT:-}"
+      GITHUB_TOKEN: "${GITHUB_TOKEN}"
+      GITHUB_OWNER_REPO: "${GITHUB_OWNER_REPO:-}"   # "ägare/repo"; tom = inga PR:er
+      FIXER_AUTO_DEPLOY: "${FIXER_AUTO_DEPLOY:-false}"
+      FIXER_DEPLOY_SSH_KEY_PATH: "${FIXER_DEPLOY_SSH_KEY_PATH:-}"
+      FIXER_DEPLOY_SSH_HOST: "${FIXER_DEPLOY_SSH_HOST:-}"
+      FIXER_DEPLOY_SSH_USER: "${FIXER_DEPLOY_SSH_USER:-felfixare-deploy}"
+      # E-postnotis (allt tomt => notiser av, tyst). Fylls i serverns .env.
+      FIXER_SMTP_HOST: "${FIXER_SMTP_HOST:-}"
+      FIXER_SMTP_PORT: "${FIXER_SMTP_PORT:-587}"
+      FIXER_SMTP_USER: "${FIXER_SMTP_USER:-}"
+      FIXER_SMTP_PASS: "${FIXER_SMTP_PASS:-}"
+      FIXER_SMTP_STARTTLS: "${FIXER_SMTP_STARTTLS:-true}"
+      FIXER_MAIL_FROM: "${FIXER_MAIL_FROM:-}"
+      FIXER_MAIL_TO: "${FIXER_MAIL_TO:-}"
+      # ---- Intag av riktiga fel från drift (2026-11-09) ----------------------------
+      # app-sandbox (obslog) POST:ar fel hit med denna nyckel. TOM = intaget stängt.
+      FIXER_INTAKE_KEY: "${FIXER_INTAKE_KEY:-}"
+      # Klientfel blir ärende först när så här många OLIKA personer drabbats (spam-/
+      # injektionsskydd — /clientlog är öppen för alla inloggade). Serverfel: direkt.
+      FIXER_INTAKE_CLIENT_MIN_USERS: "2"
+      FIXER_INTAKE_MAX_JOBS_PER_DAY: "5"
+      # PII-maskning (Presidio) innan något skickas till AI-leverantören. Fail-closed.
+      FIXER_PRESIDIO_ANALYZER_URL: "http://presidio-analyzer:3000"
+      FIXER_PRESIDIO_ANONYMIZER_URL: "http://presidio-anonymizer:3000"
+    volumes:
+      - /opt/formai:/repo               # huvudrepot — worktree skapas HÄR (samma .git)
+      - felfixare-data:/data                  # uploads + reports.db + worktrees (överlever omstart)
+    # formai-net: litellm + Traefik + app-sandbox (som skickar fel hit).
+    # pii-net (2026-11-09): BARA för Presidio-maskningen. Internt nät, ingen utgång.
+    networks: [formai-net, pii-net]
+    # Automatisk driftsättning (beslut 2026-11-09): SSH till värden med en
+    # command=-låst nyckel. host.docker.internal = värdens adress från containern.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on: [litellm]
+    labels:
+      - "traefik.enable=true"
+      # Två nät → Traefik måste få veta vilket, annars väljer den ibland fel och svarar 504
+      # (se reference_traefik_flera_nat).
+      - "traefik.docker.network=formai_formai-net"
+      - "traefik.http.routers.agent-fixer.rule=Host(`fix.${FORMAI_DOMAIN:-formai.example}`)"
+      # Ingen middleware: Cloudflare Access gatar hostnamnet vid edgen (samma mönster som skapa/forma).
+      - "traefik.http.services.agent-fixer.loadbalancer.server.port=8080"
+
+  # Lägger BARA till två miljövariabler på app-sandbox (compose slår ihop environment
+  # per nyckel). Ligger här i stället för i docker-compose.yml så att felfixarens
+  # koppling hålls på ett ställe: utan överlägget skickar app-sandbox inga fel vidare.
+  app-sandbox:
+    environment:
+      FIXER_INTAKE_URL: "http://agent-fixer:8080/intake/obs"
+      FIXER_INTAKE_KEY: "${FIXER_INTAKE_KEY:-}"
+
+volumes:
+  felfixare-data:

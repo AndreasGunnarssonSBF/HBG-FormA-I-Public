@@ -1,0 +1,32 @@
+# GENERERAD av tools/paketering/exportera.py – ändra inte för hand.
+# TLS i Traefik med ert eget certifikat (wildcard för *.<FORMAI_DOMAIN>, som apparnas egna
+# ursprung <etikett>-app.<FORMAI_DOMAIN> kräver). Lägg certifikatet i certifikat/fullchain.pem
+# och certifikat/privkey.pem; install.sh tar med filen i COMPOSE_FILE när ni väljer det läget.
+# Kör ni bakom en Cloudflare-tunnel (eller annan proxy som avslutar TLS) behövs filen inte.
+services:
+  traefik:
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--providers.docker.endpoint=tcp://traefik-socket-proxy:2375"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+      - "--entrypoints.ping.address=127.0.0.1:8082"
+      - "--ping=true"
+      - "--ping.entrypoint=ping"
+      - "--accesslog=true"
+      - "--accesslog.format=json"
+      - "--accesslog.fields.headers.defaultmode=drop"
+      - "--accesslog.fields.names.ClientAddr=drop"
+      - "--accesslog.fields.names.ClientHost=drop"
+      - "--accesslog.fields.names.ClientPort=drop"
+      - "--accesslog.fields.names.RequestAddr=drop"
+      - "--accesslog.fields.names.RequestHost=keep"
+      - "--entrypoints.web.http.redirections.entrypoint.to=websecure"
+      - "--entrypoints.web.http.redirections.entrypoint.scheme=https"
+      - "--entrypoints.websecure.http.tls=true"
+      - "--providers.file.directory=/etc/traefik/dynamisk"
+      - "--providers.file.watch=true"
+    volumes:
+      - ./deploy/tls/dynamisk:/etc/traefik/dynamisk:ro
+      - ./certifikat:/certifikat:ro

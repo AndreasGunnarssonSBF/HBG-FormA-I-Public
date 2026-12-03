@@ -1,0 +1,41 @@
+# =============================================================================
+#  Överlägg — FormA(I) eget GUI (forma-ui) på skapa.formai.example (spår B).
+#  Lägger BARA till en NY container (forma-ui). Rör INTE app-sandbox/bolt/övriga
+#  -> noll risk för produktionen (forma.formai.example).
+#
+#     docker compose -f docker-compose.yml -f deploy/skapa/compose.skapa.yml \
+#                    up -d --build forma-ui
+#
+#  AUTH: skapa.formai.example gatas av CLOUDFLARE ACCESS (samma som forma.formai.example) —
+#  Access-app + policy "allow @kommun.example", inloggning via e-post-PIN. Access
+#  injicerar den verifierade användarens e-post i Cf-Access-Authenticated-User-Email,
+#  som forma-ui:s nginx härleder identitet ur (-> riktig is_admin + ägar-scoping + dela).
+#  Den tidigare ISOLERADE Traefik basic-auth är BORTTAGEN (annars dubbel-auth).
+#
+#  forma-ui:s nginx proxar /apps -> app-sandbox:8090 och INJICERAR admin-nyckeln
+#  serverside (från container-env ADMIN_KEY). Nyckeln når ALDRIG webbläsaren.
+#
+#  FÖRKRAV i .env på servern (interpoleras vid compose-parse, ej i repo):
+#    APP_SANDBOX_MASTER_KEY (finns redan; = app-sandbox MASTER_KEY)
+#  (SKAPA_BASICAUTH behövs ej längre — Access ersätter basic-auth.)
+# =============================================================================
+
+services:
+
+  forma-ui:
+    build:
+      context: ./forma-ui
+    image: forma-ui:local
+    restart: unless-stopped
+    logging: {driver: json-file, options: {max-size: "20m", max-file: "5"}}   # F-DRI-03: loggtak
+    networks: [formai-net]
+    depends_on: [app-sandbox]
+    environment:
+      ADMIN_KEY: "${APP_SANDBOX_MASTER_KEY}"
+      # Identitet kommer numera från Cloudflare Access (Cf-Access-Authenticated-User-Email),
+      # som nginx härleder X-Auth-Request-Email ur. Ingen hårdkodad dev-identitet längre.
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.forma-ui.rule=Host(`skapa.${FORMAI_DOMAIN:-formai.example}`)"
+      # Ingen middleware: Cloudflare Access gatar hostnamnet vid edgen (basic-auth borttagen).
+      - "traefik.http.services.forma-ui.loadbalancer.server.port=80"

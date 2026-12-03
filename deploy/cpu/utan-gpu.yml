@@ -1,0 +1,12 @@
+# Provläge utan GPU: ollama körs på CPU (install.sh tar med filen när nvidia-smi saknas).
+#
+# Bas-composen reserverar ett NVIDIA-kort åt ollama; utan kort vägrar Docker starta tjänsten.
+# Den här filen tar bort reservationen. install.sh väljer då en liten modell (qwen3:4b, ändra
+# med FORMAI_LOKAL_MODELL) och skriver in den i litellm/config.yaml.
+#
+# Räkna med långsamma svar: det räcker för att prova FormA(I) och för chatt, inte för att bygga
+# appar åt många samtidigt. Personuppgifter och intern klass går alltid till den lokala modellen,
+# så en riktig drift behöver ett GPU-kort (24 GB VRAM eller mer räcker för qwen3.8:27b).
+services:
+  ollama:
+    deploy: !reset {}

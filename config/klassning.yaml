@@ -1,0 +1,202 @@
+# =============================================================================
+#  Dataklassning -> tillåtna modeller (F-11/F-12 i Kravspec_Byggare.md)
+#  Monteras read-only i policy-tjänsten (./config:/app/config:ro).
+#  Modellnamnen MÅSTE matcha model_name i litellm/config.yaml.
+#
+#  Princip (A1): bästa TILLÅTNA modell per klass är förval — öppen->formai-cloud (GPT-5.5,
+#  se PILOTBESLUT nedan), intern->formai-coder (lokalt, EU), personuppgift/känslig->formai-coder (lokalt). Ju känsligare
+#  data, desto färre modeller tillåts. Oklassat/okänt -> formai-coder (fail-closed).
+#  AI:n sätter klassen automatiskt (F-11) — användaren klassar ALDRIG manuellt.
+#  Osäkert -> mest restriktivt (fail-closed). Flöde: Kravspec_Byggare.md 3.2.1.
+#
+#  RESIDENS — verifierat mot litellm/config.yaml 2026-08-31 (INTE mot vad namnen antyder):
+#   - formai-coder     = Qwen3.8-27B via Ollama på STADENS EGEN GPU-server i Sverige.
+#                     Den enda modell som i dag är EU-resident.
+#   - formai-cloud  = MISSVISANDE NAMN: pekar på OpenAI direkt (gpt-5.5), USA-infra.
+#                     Azure OpenAI i EU-region är beställt men ej levererat (BACKLOG.md).
+#                     Tillåts därför ENDAST för 'öppen'.
+#   - formai-frontier  = Claude Opus på Anthropics infrastruktur (USA). ENDAST 'öppen'.
+#   - formai-image     = OpenAI gpt-image-1.5 direkt (USA), inte Azure EU. ENDAST 'öppen'.
+#
+#  BESLUT 2026-08-31 (personuppgiftsansvarig): klassen 'intern' ska behandlas av en
+#  EU-resident modell. Eftersom ingen EU-resident MOLNmodell finns i dag begränsas
+#  'intern' till den lokala modellen. NÄR Azure OpenAI (EU) levereras: peka
+#  formai-cloud på azure/-blocket i litellm/config.yaml och lägg tillbaka den i
+#  'intern' nedan — då, men inte förr, stämmer namnet.
+# =============================================================================
+
+# =============================================================================
+#  ⚠️ TIDSBEGRÄNSAT PILOTUNDANTAG — beslutat 2026-09-10, ska omprövas när piloten
+#  avslutas. Sätt tillbaka `intern` samma dag piloten är slut om inget nytt beslut
+#  fattats.
+#
+#  Defaulten var `intern`. Uppmätt på tjugo realistiska pilotbeskrivningar blev
+#  16 av 20 `intern` — inte för att de innehöll något känsligt, utan för att
+#  ingenting föreslog något annat. Följden: appar gick inte att dela publikt, och
+#  pilotanvändarna upplevde att "allt faller internt".
+#
+#  Beslutet vilar på tre saker, och faller om någon av dem ändras:
+#    1. Pilotanvändarna är instruerade att INTE mata in personuppgifter — varken
+#       vanliga eller särskilda kategorier.
+#    2. PII-maskningen körs före varje moln-anrop (app-sandbox/app/pii.py) och är
+#       fail-closed. Den maskar MÖNSTERBASERADE uppgifter: personnummer, svenskt
+#       telefonnummer, e-postadress, kortnummer och IBAN.
+#       KÄND LUCKA: NAMN maskas inte. Namnigenkänningen togs bort 2026-06-29 —
+#       den över-detekterade vanliga svenska ord och skrev in maskeringar i den
+#       genererade koden, så bygget föll. Ett namn i en öppet klassad beskrivning
+#       når alltså molnmodellen omaskerat. Det är hela skälet till att punkt 1
+#       ovan är en förutsättning och inte en rekommendation.
+#       (Svenska telefonnummer stod här som känd lucka fram till 2026-09-10. Den
+#       är stängd: egen recognizer i presidio/recognizers.yml + SE_TELEFONNUMMER
+#       i litellm/config.yaml och i pii.PII_ENTITIES. Rättat 2026-09-11.)
+#    3. Signalorden eskalerar fortfarande AUTONOMT — en beskrivning som nämner
+#       personuppgifter eller känsliga uppgifter låses till lokal modell som förut.
+#       Den här raden ändrar bara vad som händer när INGET sägs.
+#
+#  Det som INTE är omprövat: beslutet 2026-08-31 om att klassen `intern` ska
+#  behandlas EU-resident. Den regeln står kvar oförändrad nedan — vi har flyttat
+#  defaulten, inte luckrat upp klassen.
+#
+#  Rulla tillbaka utan deploy: DS-Admin kan sätta standard_klass i override-filen.
+# =============================================================================
+standard_klass: öppen
+
+# Global fallback-modell (lokal, körs på egen GPU) när klass saknas/är okänd.
+# Per-klass-förval sätts under 'klasser:' nedan (standard_modell per klass) — A1.
+standard_modell: formai-coder
+
+klasser:
+  öppen:
+    beskrivning: "Publik information, inga personuppgifter."
+    # Samtliga molnmodeller tillåts ENDAST här: formai-frontier (Anthropic/USA),
+    # formai-cloud (OpenAI/USA trots namnet) och formai-image (OpenAI/USA). Klassen
+    # förutsätter publikt material utan personuppgifter.
+    # PILOTBESLUT 2026-09-30: allt som klassas öppet går till OpenAI GPT-5.5
+    # (formai-cloud) — byggen i båda lanes, öppna chatten, appöversikten och byggda appars
+    # ./ai. Att det är USA och inte EU accepteras under piloten, eftersom klassen ändå
+    # förutsätter publikt material. Tidigare: formai-frontier (Claude Opus), och Forma-byggen
+    # av öppna appar gick LOKALT och höll GPU:n i 6–7 min per bygge. Opus finns kvar som
+    # admin-val. Rulla tillbaka: sätt formai-frontier här (och OPEN_MODEL i Workspace.tsx).
+    standard_modell: formai-cloud
+    tillåtna_modeller: [formai-coder, formai-cloud, formai-frontier, formai-image]
+
+  intern:
+    beskrivning: "Intern data utan personuppgifter. Endast EU-resident modell."
+    # Beslut 2026-08-31: intern ska behandlas EU-resident. Ingen molnmodell i dagens
+    # gateway är EU-resident (formai-cloud = OpenAI/USA trots namnet, formai-image = USA),
+    # därför endast den lokala modellen. Lägg tillbaka formai-cloud här FÖRST när den
+    # faktiskt pekar på Azure OpenAI i EU-region.
+    standard_modell: formai-coder
+    tillåtna_modeller: [formai-coder]
+
+  personuppgift:
+    beskrivning: "Innehåller personuppgifter (ej känsliga). Endast lokalt i piloten."
+    standard_modell: formai-coder             # A1: tvingande lokal
+    tillåtna_modeller: [formai-coder]
+
+  känslig:
+    beskrivning: "Känsliga personuppgifter / sekretess. Endast lokalt."
+    standard_modell: formai-coder             # A1: tvingande lokal
+    tillåtna_modeller: [formai-coder]
+
+# Signalord för auto-klassningen (F-11). DS-Admins kan lägga till/ta bort ord via
+# /classification (sparas i _klassning.yaml-override). Matchningen är gemen-okänslig
+# och söker delsträngar (t.ex. "personuppgift" träffar "personuppgifter").
+signaler:
+  # Indikerar personuppgifter -> klassas (minst) som 'personuppgift'.
+  # OBS: "födelse" var för brett — matchade "födelsedag" (kalas, ej persondata) och
+  # tvingade ofarliga appar till lokal modell. Använd specifika termer som bara träffar
+  # äkta födelse-PII (datum/nummer/ort), inte födelsedags-firande. Se DRIFTSATTNING_LOGG.
+  #
+  # UTÖKAD 2026-10-05 (återkoppling: "för tunt med ord"). Varje nytt ord är provat mot
+  # alla 41 riktiga appbeskrivningar i drift (0 nya klassbyten) och mot en lista med vanliga
+  # förvaltnings-, GIS- och IT-ord som INTE får ge utslag. Därför ORDSTAMMAR där böjningen
+  # annars missas ("samordningsnum" träffar både -nummer och -numret) och FRASER där ordet
+  # ensamt är för brett ("religiös tillhörighet", inte "religiös" — som träffar "religiösa
+  # byggnader" i kulturmiljöärenden). Medvetet UTELÄMNADE: deltagare (målgrupp, inte
+  # uppgift: "konferensdeltagare"), användare, invånare, medarbetare, ålder, kön (= kön i
+  # kö), barn, betyg (= omdöme 1–5), handikapp (= "handikappanpassad entré"), kurator
+  # (= museets kurator), psykolog (= "psykologisk trygghet"), genetisk (= "genetiska
+  # algoritmer"). Lägg inte till dem utan att mäta om.
+  #
+  # "adress" (2026-10-15): adresser som PLATSER (felanmälningar, kartpunkter, gatuadresser)
+  # är allmänna. Ordet står kvar, men platsbetydelserna ("adresspunkt", "gatuadress",
+  # "på adressen", "adresser på kartan" …) maskas i _FALSKA_VANNER i
+  # policy/app/classification.py. Hemadress, folkbokföringsadress och "spara adresser"
+  # fäller fortfarande, och talar texten om vem som bor där gäller inga undantag alls
+  # (_FALSKA_VANNER_SPARR).
+  personal: [personnummer, personuppgift, namn, adress, e-post, epost, mejl, telefon,
+             födelsedatum, fodelsedatum, födelsenummer, fodelsenummer, födelseort, fodelseort,
+             medborgare, elev, medlem, anställd, anstalld, kund,
+             kontaktuppgift, personal,
+             # identifierare (stammar: träffar även bestämd form, t.ex. "-numret")
+             samordningsnum, folkbokför, folkbokfor, passnum, körkortsnum, korkortsnum,
+             id-handling, legitimationshandling, registreringsnum, regnummer, kontonum,
+             bankkonto, clearingnum, löneuppgift, loneuppgift, lönespec, lonespec,
+             användaruppgift, anvandaruppgift, användarkonto, anvandarkonto,
+             inloggningsuppgift, personakt, underskrift, namnteckning, mobilnum,
+             kontaktperson,
+             # personer och relationer där uppgifterna gäller en enskild
+             anhörig, anhorig, närstående, narstaende, brukare, hyresgäst, hyresgast,
+             sakägare, sakagare, fastighetsägare, fastighetsagare, granne, grannar,
+             frånvaroanmäl, franvaroanmal, frånvarorapport, franvarorapport,
+             frånvarolist, franvarolist]
+  # Indikerar KÄNSLIGA personuppgifter (GDPR art. 9 och 10, samt sekretesskyddade
+  # socialtjänstuppgifter) -> klassas som 'känslig'. Ord som också träffar statistik
+  # ("ekonomiskt bistånd per stadsdel", "psykisk ohälsa i befolkningen") är KVAR med flit:
+  # i de här områdena gäller "osäkert → strängast".
+  sensitive: [hälsa, halsa, sjuk, diagnos, patient, journal, vård, vard, etnisk,
+              religion, facklig, sexuell, läggning, laggning, biometri, brott, straff,
+              funktionsnedsättning, funktionsnedsattning,
+              # art. 9 — det som saknades eller inte träffade besläktade former
+              etnicitet, rasursprung, "politisk åsikt", "politiska åsikter",
+              "politisk tillhörighet", partitillhörighet, partitillhorighet, partisympati,
+              "religiös tillhörighet", "religiösa tillhörighet", "religiös övertygelse",
+              "religiösa övertygelse", "religios tillhorighet", trosuppfattning,
+              livsåskådning, livsaskadning, "filosofisk övertygelse", fackförening,
+              fackforening, fackmedlem, "genetiska uppgifter", "genetisk information",
+              gentest, dna-test, arvsanlag, fingeravtryck, ansiktsigenkänning,
+              ansiktsigenkanning,
+              # hälsa
+              läkemedel, lakemedel, medicinering, psykisk, psykiatri, skolpsykolog,
+              psykologkontakt, skolkurator, kuratorskontakt, missbruk, graviditet, gravid,
+              allergi, rehabilitering, handikappersättning,
+              # socialtjänst och skyddade uppgifter (offentlighets- och sekretesslagen)
+              socialtjänst, socialtjanst, "ekonomiskt bistånd", "ekonomiska bistånd",
+              "ekonomiskt bistand", försörjningsstöd, forsorjningsstod, orosanmäl, orosanmal,
+              hvb, familjehem, skyddsboende, hemtjänst, hemtjanst, "skyddad identitet",
+              "skyddade identitet", "skyddade personuppgifter", sekretessmarker,
+              # art. 10 — brott (utöver brott/straff)
+              belastningsregist, lagöverträd, lagovertrad, våld]
+  # Indikerar att appen SAMLAR IN data (då kan personuppgifter uppstå i drift).
+  # Medvetet UTELÄMNADE (prövade 2026-10-05): lagra ("data lagras lokalt"), fritext
+  # ("fritextsök"), inmatning ("saknar inmatningsfält"), rösta/omröstning (ämnet val).
+  collection: [formulär, formular, "samla in", "samlar in", registrera, anmäl, anmal,
+               ansök, ansok, enkät, enkat, boka, "ladda upp", "skicka in", "fyll i",
+               inlämning, inlamning, spara, registrering,
+               "lämna in", "lamna in", "mata in", "skriv in", uppladdning]
+
+# =============================================================================
+#  Purview-känslighetsetiketter på bilagor (PLAN_Purview_etiketter.md)
+#
+#  FAS 1 = BEREDSKAP (2026-09-28). Organisationen har inte infört etiketter ännu. FormA(I)
+#  läser av, visar och loggar etiketten på en bilaga och skriver den i project.md —
+#  men den påverkar INTE klassen så länge aktiv är false.
+#
+#  Aktivering (fas 2) kräver ett beslut av dataskydd, inte en kodändring:
+#    1. fyll i koppling (etikettens GUID → klass) och tenant (organisationens Entra-id),
+#    2. besluta okand_etikett_klass — vad en etikett som saknas i kopplingen ger.
+#       Får INTE vara öppen, och ska INTE falla tillbaka på standard_klass (som är
+#       öppen under piloten),
+#    3. sätt aktiv: true. Valideringen vägrar aktiv utan okand_etikett_klass.
+#  En etikett kan bara HÖJA klassen: strängast(textklass, etikettklass, appklass).
+# =============================================================================
+etiketter:
+  aktiv: false
+  tenant: null                 # organisationens Entra tenant-id — fylls i vid aktivering
+  okand_etikett_klass: null    # beslutas av dataskydd vid aktivering
+  koppling: []
+  # Exempel på en rad:
+  # - id: "00000000-0000-0000-0000-000000000000"
+  #   namn: "Intern"
+  #   klass: intern

@@ -1,0 +1,42 @@
+# Externa API:er som byggda appar får läsa via ./extern/<id>/<sökväg> (app-sandbox/app/extern.py).
+#
+# Det här är en SÄKERHETSGRÄNS och granskas som kod:
+#   * bara GET, bara JSON, inga omdirigeringar, svaret har ett tak (max_kb)
+#   * bara sökvägar och frågeparametrar som matchar mönstren nedan (^…$, hela strängen)
+#   * bara appar klassade ÖPPEN (beslut 2026-11-20: alla öppna appar)
+#   * e-post/personnummer stoppas direkt, resten analyseras av Presidio (träff → stopp)
+#   * nycklar: hemlighet: {fil: <namn>, header: <Header-Namn>} eller {fil: <namn>, param: <namn>};
+#     filen ligger på värden i secrets/extern/<namn> (monteras till /run/extern), aldrig här.
+#
+# Ny källa: öppna, personuppgiftsfria data först. Stäm av med juristen (licens, villkor)
+# innan aktiv: true, på samma sätt som listan över inbäddningar. Efter ändring: git pull och
+# starta om app-sandbox (filen är monterad som enskild fil, och en ersatt fil syns inte i en
+# körande container). Admin ser källorna och katalogfel på GET /apps/_extern.
+
+kallor:
+  - id: smhi-prognos
+    namn: SMHI väderprognos (punktprognos, 10 dygn)
+    beskrivning: >-
+      Väderprognos för en punkt: temperatur, nederbörd, vind, molnighet m.m. per timme.
+      Koordinater i WGS84 med högst sex decimaler (Exempelby ≈ lon 12.69, lat 56.04).
+    exempel: ./extern/smhi-prognos/api/category/snow1g/version/1/geotype/point/lon/12.69/lat/56.04/data.json
+    # Svarsformatet står här eftersom modellerna minns SMHI:s nedlagda pmp3g-API (annat format).
+    svar: >-
+      { createdTime, referenceTime, geometry, timeSeries: [ { time: "2026-11-20T20:00:00Z",
+      intervalParametersStartTime, data: { air_temperature (°C), wind_speed (m/s),
+      wind_speed_of_gust, wind_from_direction (grader), relative_humidity (%),
+      air_pressure_at_mean_sea_level (hPa), cloud_area_fraction (oktas 0–8),
+      precipitation_amount_mean (mm/h), probability_of_precipitation (%), thunderstorm_probability,
+      symbol_code (vädersymbol 1–27), visibility_in_air (km) } } ] } — timme för timme först,
+      sedan glesare. Läs värdena som t.data.air_temperature, inte ur en parameters-lista.
+    bas: https://opendata-download-metfcst.smhi.se
+    sokvagar:
+      - '^/api/category/snow1g/version/1/geotype/point/lon/-?\d{1,3}(\.\d{1,6})?/lat/-?\d{1,2}(\.\d{1,6})?/data\.json$'
+      - '^/api/category/snow1g/version/1/parameter\.json$'
+    hemlighet: null
+    cache_sek: 900
+    max_kb: 512
+    per_app_per_min: 30
+    agare: Digital utveckling
+    licens: 'SMHI öppna data, CC BY 4.0 (ange "Källa: SMHI")'
+    aktiv: true

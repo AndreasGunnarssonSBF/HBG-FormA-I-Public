@@ -1,0 +1,19 @@
+# =============================================================================
+#  LiteLLM-gateway — LOKAL config (endast för utveckling/test utan GPU).
+#  Används av docker-compose.local.yml. Innehåller bara den lokala modellen,
+#  som pekas mot den mockade modell-servern (tools/mock_model) via service 'vllm'.
+#  Moln-/bildmodeller är medvetet bortlämnade här — testas separat med riktiga nycklar.
+# =============================================================================
+
+model_list:
+  - model_name: formai-coder
+    litellm_params:
+      model: openai/Qwen3.6-27B-Instruct
+      api_base: http://vllm:8000/v1
+      api_key: "dummy"
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+
+litellm_settings:
+  drop_params: true

@@ -1,0 +1,220 @@
+# =============================================================================
+#  Gallring — hur länge FormA(I) sparar olika slags uppgifter, och vad som
+#  händer när tiden gått ut.
+#
+#  VARFÖR DEN HÄR FILEN FINNS: konsekvensbedömningen pekar ut avsaknaden av
+#  gallringsfrister som den enskilt största kvarstående bristen. Prompter är
+#  fritext och kan innehålla personuppgifter; en logg som ingen gallrar växer
+#  till ett register ingen beslutat om.
+#
+#  BESLUTSORDNING (frister är INTE ett utvecklarbeslut):
+#    1. Dataskyddssamordnaren beslutar fristen per uppgiftsslag.
+#    2. Fristen förs in i förvaltningens dokumenthanteringsplan.
+#    3. Först DÄREFTER fylls `frist_dagar` i här och `aktiverad` sätts till true.
+#
+#  ARKIVLAGEN GÅR FÖRE GDPR:s minimering. Allmänna handlingar får inte gallras
+#  fritt — gallring kräver gallringsbeslut. `frist_dagar: null` betyder därför
+#  "beslut saknas ännu" och motorn raderar då ingenting alls. Det är avsiktligt
+#  fail-closed: en glömd frist leder till att data BEHÅLLS, inte raderas.
+#
+#  Läses av policy/app/gallring.py. Körs av scripts/gallring.sh (cron på värden).
+# =============================================================================
+
+version: "1.0"
+
+# HUVUDSTRÖMBRYTARE. false = motorn inventerar och rapporterar men raderar
+# ALDRIG någonting (torrkörning). Sätt true först när fristerna är beslutade
+# och införda i dokumenthanteringsplanen.
+aktiverad: false
+
+# Hur många körningar som sparas i historiken (<projekt>/_gallring.json).
+historik_max: 60
+
+# Uppgiftsslag. Fält per post:
+#   id            teknist namn (används i rapport och test)
+#   namn          vad det heter på svenska i rapporten
+#   beskrivning   vad uppgifterna är, och varför de kan innehålla personuppgifter
+#   kalla         var de ligger — avgör HUR motorn hanterar dem:
+#                   json_lista        JSON-fil som är en lista av poster
+#                   json_objekt_lista JSON-fil där en nyckel håller listan
+#                   katalog           katalog med filer/underkataloger (ålder = mtime)
+#                   extern            ligger i annan tjänst — gallras där, inte här
+#                   ingen_lagring     sparas inte alls (dokumenterat, inget att göra)
+#   frist_dagar   antal dagar innan gallring. null = BESLUT SAKNAS → ingen gallring
+#   atgard        radera | anonymisera | ingen
+#   arkivlag      bedömning av om uppgifterna kan vara allmän handling
+uppgiftsslag:
+
+  - id: handelselogg_llm
+    namn: "Händelselogg — anrop till språkmodellerna"
+    beskrivning: >-
+      En rad per modellanrop i LiteLLM:s databas (postgres): e-post, modell,
+      tidpunkt, tokens och kostnad. E-posten gör raden till en personuppgift.
+      Själva prompttexten lagras INTE i den här tabellen med nuvarande
+      konfiguration — kontrollera det på nytt om någon slår på prompt-loggning.
+    kalla: extern
+    frist_dagar: null
+    atgard: radera
+    arkivlag: >-
+      Driftlogg för felsökning, säkerhet och kostnadsuppföljning. Bedöms inte vara
+      allmän handling av eget värde, men bedömningen ska bekräftas av arkivarien.
+    notis: >-
+      Gallras INTE av policy-tjänsten — den har medvetet ingen databasåtkomst.
+      Verkställs i stället av gatewayen: sätt
+      `general_settings.maximum_spend_logs_retention_period` i litellm/config.yaml
+      till fristen (t.ex. "90d") och starta om litellm. Motorn kontrollerar via
+      scripts/gallring.sh att inställningen finns och larmar om den saknas.
+
+  - id: integritetslogg
+    namn: "Integritetsvaktens körningar"
+    beskrivning: >-
+      Fingeravtryck av kod och konfiguration, två gånger per dygn. Innehåller
+      hashar och containernamn — inga personuppgifter, men växer utan ände.
+    kalla: json_objekt_lista
+    fil: "_integrity.json"
+    nyckel: "historik"
+    tidsfalt: "tid"
+    frist_dagar: null
+    atgard: radera
+    arkivlag: >-
+      Säkerhetslogg. Bör sparas tillräckligt länge för att en incident ska kunna
+      utredas i efterhand — sätt inte fristen kortare än incidentrutinen kräver.
+
+  - id: hallbarhetslogg
+    namn: "Hållbarhetsmätningen"
+    beskrivning: >-
+      En post per körning med projekt-id, modell, tokens och skattad energi.
+      Inga direkta personuppgifter, men kopplad till app och därmed indirekt
+      till den som byggt appen.
+    kalla: json_lista
+    fil: "_sustainability.json"
+    tidsfalt: "created_at"
+    frist_dagar: null
+    atgard: radera
+    arkivlag: "Mätdata för uppföljning. Aggregat kan behöva bevaras även när posterna gallras."
+
+  - id: granskningsflaggor
+    namn: "Granskningsflaggor (auto-klassning, transparens, bias)"
+    beskrivning: >-
+      Flaggor som väntar på eller har fått ett mänskligt beslut. Kan innehålla
+      UTDRAG UR PROJEKTTEXT, alltså fritext som kan innehålla personuppgifter.
+    kalla: json_lista
+    fil: "_reviews.json"
+    tidsfalt: "created_at"
+    frist_dagar: null
+    atgard: radera
+    kraver_arkivbeslut: true    # kan vara allmän handling — kräver diarienummer
+    arkivlag: >-
+      Ett avgjort granskningsärende dokumenterar ett beslut om en app och kan vara
+      allmän handling. Stäm av med arkivarien INNAN fristen sätts.
+
+  - id: samtycken
+    namn: "Godkännanden av användarvillkoren"
+    beskrivning: >-
+      E-post, villkorsversion och tidpunkt. Personuppgift. Utgör beviset för att
+      en användare tagit del av villkoren.
+    kalla: json_lista
+    fil: "_consents.json"
+    tidsfalt: "accepted_at"
+    frist_dagar: null
+    atgard: radera
+    kraver_arkivbeslut: true    # kan vara allmän handling — kräver diarienummer
+    arkivlag: >-
+      Behövs så länge villkorsversionen gäller och användaren är aktiv — gallra
+      INTE på ålder ensam. Rimligare regel är "vid avslutad anställning" eller
+      "när villkorsversionen ersatts". Kräver att motorn byggs ut; fristen ska
+      tills vidare stå kvar som null.
+
+  - id: projektfiler
+    namn: "Projekt — project.md och genererad kod"
+    beskrivning: >-
+      Användarnas byggen i projekt-volymen. project.md innehåller användarens egen
+      beskrivning i fritext, alltså det uppgiftsslag som mest sannolikt innehåller
+      personuppgifter. Här ligger också prompthistoriken för de appar som sparar den.
+    kalla: katalog
+    katalog: ""            # tom = projects_dir (projekt-volymen)
+    frist_dagar: null
+    atgard: radera
+    kraver_arkivbeslut: true    # kan vara allmän handling — kräver diarienummer
+    arkivlag: >-
+      Ett byggt verktyg som används i verksamheten är sannolikt allmän handling.
+      Gallring får INTE ske på ålder ensam — en app som inte ändrats på ett år kan
+      vara i daglig drift. Kräver regel som väger in om appen är publicerad/körs.
+      Fristen ska stå kvar som null tills den regeln finns.
+    skydda:                # rörs aldrig, oavsett frist (plattformens egna filer)
+      - "_*.json"
+      - "_*.yaml"
+
+  - id: appfiler
+    namn: "Underlag som laddats upp i appar (./files)"
+    beskrivning: >-
+      Filer som användare laddar upp i byggda appar. Här ligger verksamheternas egna
+      underlag — bemanningsscheman, personalförteckningar, närvarodata,
+      samverkansanteckningar — alltså det uppgiftsslag som oftast innehåller
+      personuppgifter och ibland känsliga uppgifter. Tillkom med uppföljningspiloten
+      2026-09-23: appen analyserar underlaget en gång, men filen blir kvar för alltid.
+    kalla: app_filer          # ligger i datatjänsten; gallras via app-sandbox
+    frist_dagar: null
+    atgard: radera
+    kraver_arkivbeslut: true
+    arkivlag: >-
+      Ett underlag som ligger till grund för ett beslut i verksamheten är allmän
+      handling och ska diarieföras i verksamhetens system — INTE leva vidare som en
+      kopia i en app. Gallringen här tar bort kopian, inte originalet. Fristen bör
+      därför vara kort (veckor, inte år) OCH förutsätta att verksamheten diariefört
+      det som ska bevaras. Tills dataskyddssamordnaren beslutat: null.
+    notis: >-
+      Bedömningen som AI:n gjorde sparas i appens databas med citat ur underlaget.
+      Gallras filen men inte bedömningen finns citaten kvar — ta ställning till båda.
+
+  - id: ljudfiler
+    namn: "Ljud- och videofiler för transkribering"
+    beskrivning: >-
+      Filen strömmas från webbläsaren via policy-tjänsten till taligenkänningen och
+      skrivs aldrig till disk. Verifierat 2026-08-31: ingen skrivning i
+      routers/pages.py, ingest.py eller transkript.py på den vägen.
+    kalla: ingen_lagring
+    frist_dagar: null
+    atgard: ingen
+    arkivlag: "Ingen lagring hos oss. Användarens egen kopia hanteras av verksamheten."
+
+  - id: transkript
+    namn: "Transkript och mötesanteckningar"
+    beskrivning: >-
+      Texten returneras till webbläsaren och lagras inte hos oss. Sammanfattningen
+      körs på LOKAL modell (transcript_model) och lämnar aldrig servern.
+    kalla: ingen_lagring
+    frist_dagar: null
+    atgard: ingen
+    arkivlag: >-
+      Om användaren sparar transkriptet i verksamhetens system gäller det systemets
+      gallringsregler — inte FormA(I):s.
+
+  - id: appdata
+    namn: "Appdata — de byggda apparnas egna databaser"
+    beskrivning: >-
+      En SQLite-fil per app (formai-data). Innehållet ägs av den verksamhet som byggt
+      appen och kan innehålla vad som helst, inklusive personuppgifter.
+    kalla: extern
+    frist_dagar: null
+    atgard: ingen
+    arkivlag: >-
+      Gallring beslutas PER APP av den personuppgiftsansvariga verksamheten, inte
+      av plattformen. Plattformen ska däremot kunna radera en apps data på begäran.
+    notis: >-
+      Kräver rutin: vem begär radering av en apps data, och hur verkställs den?
+      OBS: gäller apparnas DATABASER. Uppladdade filer (./files) är ett eget
+      uppgiftsslag — se `appfiler` ovan, som HAR en verkställande motor.
+
+  - id: n8n
+    namn: "n8n — automationsflöden och körningshistorik"
+    beskrivning: >-
+      Flöden, credentials och körningshistorik i n8n:s egen SQLite-databas.
+      Körningshistoriken kan innehålla data som passerat genom flödena.
+    kalla: extern
+    frist_dagar: null
+    atgard: radera
+    arkivlag: "Driftdata."
+    notis: >-
+      Gallras med n8n:s egna inställningar (EXECUTIONS_DATA_MAX_AGE i timmar,
+      EXECUTIONS_DATA_PRUNE=true), inte av den här motorn.

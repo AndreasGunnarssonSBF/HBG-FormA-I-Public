@@ -1,0 +1,243 @@
+# =============================================================================
+#  SSO-overlay (Steg 3) — Entra ID-inloggning FRAMFÖR forma-ui på forma.formai.example.
+#  Ersätter Cloudflare Access (Zero Trust / OTP) med oauth2-proxy + Traefik
+#  forward-auth. Skälet: OTP-platsgränsen (~50) räcker inte för piloten (>50).
+#
+#  Self-consent verifierad 2026-09-04 → INGEN IT-admin-consent behövs för login.
+#  Varje @kommun.example-användare self-consentar en gång vid första inloggningen.
+#
+#  Apply (som SISTA -f, efter cutover- OCH felfixare-filen):
+#    docker compose -f docker-compose.yml \
+#                   -f deploy/skapa/compose.skapa.yml \
+#                   -f deploy/cutover/compose.forma-ui.yml \
+#                   -f deploy/felfixare/compose.felfixare.yml \
+#                   -f deploy/sso/compose.sso.yml \
+#                   up -d oauth2-redis oauth2-proxy forma-ui agent-fixer training
+#
+#  ⚠️ `deploy/felfixare/compose.felfixare.yml` MÅSTE ingå — annars är `agent-fixer` odefinierad
+#     (compose kan inte merga labels på en tjänst som saknar image/build) och den blir dessutom
+#     "orphan" i deploy-setet. Sso-filen ligger ALLTID sist så dess labels vinner.
+#
+#  ⚠️ label-listor ERSÄTTS (inte merge) → denna fil upprepar forma-ui:s HELA
+#     label-set från deploy/cutover/compose.forma-ui.yml och lägger till sso@docker
+#     och training-gate. Ändras cutover-filens forma-ui-labels måste de speglas hit.
+#
+#  ⚠️ Cloudflare: TA BORT Access-appen (self-hosted policy) för forma.formai.example i
+#     SAMMA veva — annars dubbel-auth (Cloudflare-OTP + Entra). Tunnel-ingressen
+#     lämnas orörd; bara Access-policyn tas bort. (Vår CF-token når inte Access →
+#     görs i Cloudflare Zero Trust-dashboarden. Se DEPLOY_sso_forma-ui.md.)
+#
+#  ⚠️ forma-ui-IMAGEN måste byggas om: nginx.conf härleder nu identitet ur
+#     X-Auth-Request-Email (oauth2-proxy) med Cloudflare-headern som fallback.
+#     → build forma-ui innan/med denna up. Se DEPLOY_sso_forma-ui.md.
+#
+#  Hemligheter i .env på servern (samma som SSO-appen, redan överlämnade):
+#     ENTRA_TENANT_ID, OAUTH2_PROXY_CLIENT_ID, OAUTH2_PROXY_CLIENT_SECRET,
+#     OAUTH2_PROXY_COOKIE_SECRET
+#
+#  ⚠️ UTBILDNINGSGRINDEN är PÅ i denna fil (training-gate på forma-ui:s båda routrar).
+#     Förutsättningarna är uppfyllda sedan 2026-09-07: utbildning.formai.example har DNS +
+#     tunnel-ingress och svarar utifrån, och TRAINING_GATE_EXEMPT är satt i serverns .env.
+#     Redirect-URI i Entra behövs INTE — callbacken sker på forma (se oauth2-proxy.cfg).
+#     Ingen kommer in i FormA(I) utan att ha klarat byggarspårets kunskapstest.
+#     Kräver: DNS/CNAME + tunnel-ingress för utbildning.formai.example, och
+#     https://utbildning.formai.example/oauth2/callback som redirect-URI i Entra-appen.
+#     Sätt TRAINING_GATE_EXEMPT i serverns .env innan du kör upp — annars låser du
+#     ut dig själv medan utbildningen rullas ut.
+#     Rollback av BARA utbildningskravet: ta bort `,training-gate@docker` ur de två
+#     forma-ui-routrarnas middlewares och kör up -d forma-ui.
+#
+#  Rollback: ta bort denna -f, återställ Cloudflare Access-policyn för forma.
+# =============================================================================
+
+services:
+
+  oauth2-proxy:
+    # Lås version i drift (inte :latest). v7.15.6 sedan 2026-11-21 kväll (LOGG #152): 7.14.2 hade
+    # CVE-2026-34457/-40575/-41059 (auth-bypass). De gäller bara med skip_auth_routes/skip_auth_regex
+    # eller ping_user_agent/gcp-healthchecks — LÄGG ALDRIG TILL DEM utan att läsa advisories först.
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+    restart: unless-stopped
+    logging: {driver: json-file, options: {max-size: "20m", max-file: "5"}}   # F-DRI-03: loggtak
+    # F-SAK-12 (2026-11-23): kör redan som 65532; skriver inget till disk. Provat: 20/20, samma svar.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: ["--config", "/etc/oauth2-proxy/oauth2-proxy.cfg"]
+    environment:
+      OAUTH2_PROXY_CLIENT_ID: "${OAUTH2_PROXY_CLIENT_ID}"
+      OAUTH2_PROXY_CLIENT_SECRET: "${OAUTH2_PROXY_CLIENT_SECRET}"
+      OAUTH2_PROXY_COOKIE_SECRET: "${OAUTH2_PROXY_COOKIE_SECRET}"
+      OAUTH2_PROXY_OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:?OIDC_ISSUER_URL saknas i .env – kör install.sh}"
+      OAUTH2_PROXY_OIDC_EMAIL_CLAIM: "${OIDC_EMAIL_CLAIM:-preferred_username}"
+      # SharePoint-behörighetstrimning kräver ett Graph-scopat token. AKTIVERA FÖRST
+      # när IT admin-consentat `Sites.Read.All` (delegerat) på SSO-appen — annars
+      # nekar Entra inloggningen och ALLA låses ute. Aktivering: sätt i serverns .env
+      #   OAUTH2_PROXY_SCOPE="openid profile email offline_access https://graph.microsoft.com/Sites.Read.All"
+      # och kör `up -d oauth2-proxy`. Rollback: ta bort raden, starta om.
+      OAUTH2_PROXY_SCOPE: "${OAUTH2_PROXY_SCOPE:-openid profile email offline_access}"
+      # Sessionerna ligger i Redis (oauth2-redis nedan), cookien bär bara en biljett.
+      # :? = vägra starta utan lösenord hellre än att köra Redis öppet.
+      OAUTH2_PROXY_REDIS_PASSWORD: "${OAUTH2_REDIS_PASSWORD:?OAUTH2_REDIS_PASSWORD saknas i .env}"
+    volumes:
+      - ./deploy/sso/oauth2-proxy.cfg:/etc/oauth2-proxy/oauth2-proxy.cfg:ro
+    depends_on: [oauth2-redis]
+    networks: [formai-net, sso-net]
+    labels:
+      - "traefik.enable=true"
+      # Två nät: säg åt Traefik vilket. sso-net är internt och Traefik ligger inte där —
+      # utan raden blir inloggningen sporadiskt en 504 (samma fälla som app-sandbox 2026-10-02).
+      - "traefik.docker.network=formai_formai-net"
+      # /oauth2/* på forma-hosten (login-start + callback) → oauth2-proxy:4180.
+      - "traefik.http.routers.oauth2.rule=Host(`forma.${FORMAI_DOMAIN:-formai.example}`) && PathPrefix(`/oauth2/`)"
+      - "traefik.http.routers.oauth2.service=oauth2"
+      - "traefik.http.routers.oauth2.middlewares=strip-identity@docker"
+      - "traefik.http.services.oauth2.loadbalancer.server.port=4180"
+      # /oauth2/* även på skapa och fix (sign_out m.m.). Själva callbacken sker alltid på forma
+      # (redirect_url i cfg:n) och cookien delas via cookie_domains=.formai.example → engångsinloggning
+      # räcker för alla tre hostarna. Dessa routrar har INGEN sso-middleware (annars loop).
+      - "traefik.http.routers.oauth2-skapa.rule=Host(`skapa.${FORMAI_DOMAIN:-formai.example}`) && PathPrefix(`/oauth2/`)"
+      - "traefik.http.routers.oauth2-skapa.service=oauth2"
+      - "traefik.http.routers.oauth2-skapa.middlewares=strip-identity@docker"
+      - "traefik.http.routers.oauth2-fix.rule=Host(`fix.${FORMAI_DOMAIN:-formai.example}`) && PathPrefix(`/oauth2/`)"
+      - "traefik.http.routers.oauth2-fix.service=oauth2"
+      - "traefik.http.routers.oauth2-fix.middlewares=strip-identity@docker"
+      # ...och på utbildnings-hosten. Utbildningen MÅSTE ligga bakom SSO: den kopplar
+      # avklarandet till en mejladress, och utan identitet kan ingen bli godkänd
+      # (POST /test svarar 401). Callbacken sker fortsatt på forma; cookien delas.
+      - "traefik.http.routers.oauth2-utbildning.rule=Host(`utbildning.${FORMAI_DOMAIN:-formai.example}`) && PathPrefix(`/oauth2/`)"
+      - "traefik.http.routers.oauth2-utbildning.service=oauth2"
+      - "traefik.http.routers.oauth2-utbildning.middlewares=strip-identity@docker"
+      # ...och på n8n-värden (djupförsvar 2026-09-07: n8n låg tidigare bara bakom
+      # Cloudflare Access — samma enlagers-arrangemang som blev ett hål när Access
+      # kopplades bort). Samma upplägg: callbacken sker på forma, cookien delas.
+      - "traefik.http.routers.oauth2-n8n.rule=Host(`n8n.${FORMAI_DOMAIN:-formai.example}`) && PathPrefix(`/oauth2/`)"
+      - "traefik.http.routers.oauth2-n8n.service=oauth2"
+      - "traefik.http.routers.oauth2-n8n.middlewares=strip-identity@docker"
+      # ...och på supportportalen (2026-11-20). Callbacken sker på forma; cookien delas.
+      - "traefik.http.routers.oauth2-support.rule=Host(`support.${FORMAI_DOMAIN:-formai.example}`) && PathPrefix(`/oauth2/`)"
+      - "traefik.http.routers.oauth2-support.service=oauth2"
+      - "traefik.http.routers.oauth2-support.middlewares=strip-identity@docker"
+      # (forma2 är borttagen 2026-11-09 — ingen oauth2-router behövs där längre.)
+      # sso-middlewaren: Traefik frågar oauth2-proxy om varje request; vid inloggad
+      # kopieras X-Auth-Request-Email/User in på requesten till backend.
+      # ⚠️ Adressen är ROT-PATHEN `/`, INTE `/oauth2/auth`. Skillnaden avgör om inloggningen
+      # fungerar i en webbläsare:
+      #   /oauth2/auth → 401 för utloggad. Traefik returnerar 401 rakt av och webbläsaren visar
+      #                  bara "Unauthorized" (den följer inte Location på en 401). En errors-
+      #                  middleware hjälper inte — Traefik behåller 401-statusen.
+      #   /            → med `upstreams = static://202` svarar oauth2-proxy 302 till Entra när man
+      #                  är utloggad (webbläsaren följer den) och 202 när man är inloggad. Med
+      #                  set_xauthrequest=true sätts X-Auth-Request-* på 202-svaret, vilket är
+      #                  exakt vad authResponseHeaders nedan plockar upp.
+      - "traefik.http.middlewares.sso.forwardauth.address=http://oauth2-proxy:4180/"
+      - "traefik.http.middlewares.sso.forwardauth.trustForwardHeader=true"
+      - "traefik.http.middlewares.sso.forwardauth.authResponseHeaders=X-Auth-Request-Email,X-Auth-Request-User"
+      # ⚠️ IDENTITETEN kommer INTE från middlewaren ovan. `set_xauthrequest` sätter
+      # X-Auth-Request-* på svaret från /oauth2/auth — INTE på `static://202`-upstreamen
+      # som `/` svarar med. Rot-pathen ger alltså 302:an (utloggad) men INGA headers
+      # (inloggad) → policy ser ingen användare → Admin-menyn och "Mina appar" försvinner.
+      # Därför kedjas BÅDA: `sso` (redirect) följt av `sso-headers` (identitet).
+      - "traefik.http.middlewares.sso-headers.forwardauth.address=http://oauth2-proxy:4180/oauth2/auth"
+      - "traefik.http.middlewares.sso-headers.forwardauth.trustForwardHeader=true"
+      # X-Auth-Request-Access-Token: användarens DELEGERADE Graph-token. Policy använder
+      # det för att behörighetstrimma SharePoint-träffar per person (sharepoint_live._trim).
+      # Utan denna header får ingen några SharePoint-svar alls (fail-closed).
+      - "traefik.http.middlewares.sso-headers.forwardauth.authResponseHeaders=X-Auth-Request-Email,X-Auth-Request-User,X-Auth-Request-Access-Token"
+      # strip-identity (kodgenomgången 2026-11-21, F-SAK-01/02/03): töm ALLA identitets-headers
+      # som klienten själv skickar, INNAN någon annan middleware körs. Traefik släpper annars
+      # igenom dem oförändrade (bevisat i ett lokalt Traefik v3.5-labb) och Cloudflare tar inte
+      # bort dem (Access står på Bypass). Utan detta kunde vem som helst sätta
+      # X-Auth-Request-Email under /app/ (ingen SSO där) och bli appens ägare, och en inloggad
+      # användare kunde bli admin i policy via Cf-Access-Authenticated-User-Email.
+      # Måste stå FÖRST på varje router; sso-headers lägger sedan till den riktiga identiteten.
+      # Ett test (policy/tests/test_traefik_identitet.py) vaktar att ingen router glömmer den.
+      # Definieras här (oauth2-proxy) av samma skäl som sso: saknas den stängs routrarna (fail-closed).
+      - "traefik.http.middlewares.strip-identity.headers.customrequestheaders.X-Auth-Request-Email="
+      - "traefik.http.middlewares.strip-identity.headers.customrequestheaders.X-Auth-Request-User="
+      - "traefik.http.middlewares.strip-identity.headers.customrequestheaders.X-Auth-Request-Access-Token="
+      - "traefik.http.middlewares.strip-identity.headers.customrequestheaders.Cf-Access-Authenticated-User-Email="
+      - "traefik.http.middlewares.strip-identity.headers.customrequestheaders.Cf-Access-Jwt-Assertion="
+
+  # Sessionslager för oauth2-proxy. Ingen värdport, inget formai-net: bara oauth2-proxy når den
+  # (formai-net nås av app-sandboxen och därmed av användarbyggda appar). Ingen persistens med
+  # flit — omstart = alla loggas ut (8 h-sessioner), inga tokens på disk. Sessionerna är
+  # dessutom krypterade med en nyckel som bara finns i användarens cookie.
+  oauth2-redis:
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    restart: unless-stopped
+    logging: {driver: json-file, options: {max-size: "20m", max-file: "5"}}   # F-DRI-03: loggtak
+    # F-SAK-12 (2026-11-23): som användaren redis (uid 999) i stället för root, så att
+    # entrypointen inte behöver chown/su-exec; skrivskyddat (ingen persistens, se ovan).
+    # Provat: 20/20, PING och SET/GET.
+    user: redis
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: ["redis-server",
+              "--requirepass", "${OAUTH2_REDIS_PASSWORD:?OAUTH2_REDIS_PASSWORD saknas i .env}",
+              "--save", "", "--appendonly", "no",
+              "--maxmemory", "64mb", "--maxmemory-policy", "volatile-ttl"]
+    networks: [sso-net]
+
+  # forma-ui: HELA label-setet från deploy/cutover/compose.forma-ui.yml upprepat
+  # (list-merge ersätter), med sso@docker och training-gate inkedjade på båda routrarna.
+  forma-ui:
+    labels:
+      - "traefik.enable=true"
+      # Behåll skapa-adressen (forma-ui svarar på båda hostar) — nu även den bakom SSO, så att
+      # Cloudflare Access kan tas bort där också (platsgränsen bort). Ingen consent-gate här:
+      # skapa hade ingen tidigare, och SSO-cutovern ska inte smyga in nytt beteende.
+      # ⚠️ UTBILDNINGSKRAVET gäller BÅDA hostarna. skapa.formai.example är samma bygg-UI som
+      #    forma.formai.example — gatas bara prod-hosten kan vem som helst hoppa över
+      #    utbildningen genom att gå till skapa i stället. Därför training-gate på båda.
+      - "traefik.http.routers.forma-ui.rule=Host(`skapa.${FORMAI_DOMAIN:-formai.example}`)"
+      - "traefik.http.routers.forma-ui.service=forma-ui"
+      # training-gate PÅSLAGEN IGEN 2026-09-07, efter att förutsättningen är uppfylld:
+      # utbildning.formai.example har nu DNS + tunnel-ingress och svarar utifrån (302 → Entra).
+      # Den var avstängd i några timmar samma dag därför att grinden omdirigerade till ett
+      # värdnamn som inte fanns → blank sida för alla. Slå ALDRIG på den utan att först
+      # bekräfta att målvärden svarar utifrån, och att TRAINING_GATE_EXEMPT är satt.
+      - "traefik.http.routers.forma-ui.middlewares=strip-identity@docker,sso@docker,sso-headers@docker,training-gate@docker"
+      # Produktionsadressen: SSO FÖRST (sätter X-Auth-Request-Email), sedan utbildningsgrinden. Ordningen är inte valfri: training-gate läser identiteten som
+      # sso-headers sätter, så den MÅSTE ligga efter den — annars ser grinden ingen användare
+      # och skickar alla till utbildningen i en loop.
+      - "traefik.http.routers.forma-ui-prod.rule=Host(`forma.${FORMAI_DOMAIN:-formai.example}`)"
+      - "traefik.http.routers.forma-ui-prod.service=forma-ui"
+      # training-gate påslagen här av samma skäl som ovan — och SIST i kedjan, efter
+      # sso-headers (identiteten).
+      # Samtyckesgrinden (consent-gate) är borttagen helt 2026-11-23 ("Ja, efter
+      # demon"): förbindelsen efter kunskapstestet ersätter villkoren sedan 2026-11-11.
+      - "traefik.http.routers.forma-ui-prod.middlewares=strip-identity@docker,sso@docker,sso-headers@docker,training-gate@docker"
+      - "traefik.http.services.forma-ui.loadbalancer.server.port=80"
+
+  # Utbildningen (utbildning.formai.example) bakom SSO. HELA label-setet från
+  # docker-compose.yml upprepat (list-merge ersätter) + sso@docker,sso-headers@docker.
+  # ⚠️ Utbildnings-routern får ALDRIG ha training-gate på sig själv — då skickas en
+  #    outbildad användare till utbildningen som skickar hen till utbildningen … (loop).
+  training:
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.training.rule=Host(`utbildning.${FORMAI_DOMAIN:-formai.example}`)"
+      - "traefik.http.routers.training.service=training"
+      - "traefik.http.routers.training.middlewares=strip-identity@docker,sso@docker,sso-headers@docker"
+      - "traefik.http.services.training.loadbalancer.server.port=8000"
+      # Åtkomstgrindens forward-auth-middleware (kedjas på forma-ui-routrarna ovan):
+      - "traefik.http.middlewares.training-gate.forwardauth.address=http://training:8000/gate"
+      - "traefik.http.middlewares.training-gate.forwardauth.trustForwardHeader=true"
+
+  # AI-felfixaren (fix.formai.example) bakom SSO. Hela label-setet från
+  # deploy/felfixare/compose.felfixare.yml upprepat (list-merge ersätter) + sso@docker.
+  # Tidigare kommentar där: "Ingen middleware: Cloudflare Access gatar hostnamnet vid edgen" —
+  # det är precis den gatingen vi nu flyttar till Entra så att Access kan tas bort.
+  agent-fixer:
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.agent-fixer.rule=Host(`fix.${FORMAI_DOMAIN:-formai.example}`)"
+      - "traefik.http.routers.agent-fixer.middlewares=strip-identity@docker,sso@docker,sso-headers@docker"
+      - "traefik.http.services.agent-fixer.loadbalancer.server.port=8080"
+
+networks:
+  # Bara oauth2-proxy och oauth2-redis. internal: ingen väg ut, ingen väg in utifrån.
+  sso-net:
+    internal: true

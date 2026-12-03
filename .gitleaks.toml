@@ -1,0 +1,10 @@
+# gitleaks för FormA(I) (CI-jobbet "Hemligheter och kodmönster").
+# Standardreglerna gäller. Kända och bedömda fynd i historiken står i .gitleaksignore.
+title = "FormA(I)"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Kodgranskningens tester innehåller medvetet påhittade nycklar (de ska fångas av granskningen)"
+paths = ['''^app-sandbox/tests/(test|e2e)_codereview\.py$''']

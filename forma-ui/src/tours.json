@@ -1,0 +1,311 @@
+{
+  "_om": "ENDA källan för rundturernas berättartext. React-komponenterna läser härifrån (titel/text) och lägger bara till target + onEnter. Python-scriptet forma-ui/scripts/tour-tts/gen_tts.py läser SAMMA fil och spelar in rösten. Ändrar du en text: kör om TTS för den rundturen, annars säger rösten fel sak. Klarspråk — aldrig teknikord.",
+  "kom-igang": {
+    "namn": "Kom igång",
+    "knapp": "Visa mig hur — rundtur (1 min)",
+    "steg": [
+      {
+        "titel": "Välkommen till FormA(I)",
+        "text": "Här bygger du egna appar och verktyg genom att skriva på svenska. Jag visar dig hur på en minut — luta dig tillbaka, jag klickar åt dig."
+      },
+      {
+        "titel": "Beskriv vad du vill bygga",
+        "text": "I den här rutan skriver du vad appen ska göra, med egna ord — precis som du skulle förklara det för en kollega."
+      },
+      {
+        "titel": "Så mycket text får plats",
+        "text": "Här ser du hur mycket du har kvar, så att din beskrivning inte blir för lång för AI:n att hantera."
+      },
+      {
+        "titel": "Du väljer inte var appen byggs",
+        "text": "Här ser du vad FormA(I) gör med din text, medan du skriver. Den här beskrivningen innehåller inga personuppgifter, så appen byggs av en molnmodell — det går snabbare och ger ett bättre resultat."
+      },
+      {
+        "titel": "Personuppgifter skyddas automatiskt",
+        "text": "Nu skrev jag in personuppgifter i stället. Se vad som händer med rutan: appen byggs i stället av organisationens egen AI, på organisationens egen server, och ingenting du skrivit lämnar organisationen. Du behöver inte tänka på det — det sker av sig självt."
+      },
+      {
+        "titel": "Vet du inte var du ska börja?",
+        "text": "Då väljer du en mall. Här finns färdiga startpunkter för det vanligaste — formulär, enkäter, dashboards och mycket mer."
+      },
+      {
+        "titel": "Välj en mall",
+        "text": "Klickar du på en mall fylls beskrivningen i åt dig här i rutan. Sedan kan du ändra den innan du bygger. Ingen kod behövs."
+      },
+      {
+        "titel": "Organisationens skydd gäller alltid",
+        "text": "Oavsett vad du bygger: inget läcker ut, koden granskas automatiskt innan den publiceras, och allt registreras. Du behöver inte vara expert på säkerhet — det är inbyggt."
+      },
+      {
+        "titel": "Bygg appen",
+        "text": "När du är nöjd trycker du här. FormA(I) skriver appen åt dig och du kan testa den direkt. Det var hela hemligheten!"
+      },
+      {
+        "titel": "Nu kör vi!",
+        "text": "Det var rundturen. Skriv något i rutan och tryck på bygg — eller välj en mall. Lycka till!"
+      }
+    ]
+  },
+  "skapa": {
+    "namn": "Skapa — för det som ska ut publikt",
+    "knapp": "Rundtur: Skapa (Öppen miljö)",
+    "steg": [
+      {
+        "titel": "När något ska ut publikt",
+        "text": "Ibland ska det du bygger synas utåt: en kampanjsida, en enkät till invånare, en informationssida. Då använder du läget som heter Skapa. Jag visar hur på en minut."
+      },
+      {
+        "titel": "Byt till Öppen miljö",
+        "text": "Här väljer du läge, och nu klickar jag på Skapa åt dig. Säker är för det interna — Skapa är för det som vem som helst får se."
+      },
+      {
+        "titel": "Mer att hämta in utifrån",
+        "text": "I Öppen miljö får appen hämta in saker utifrån: en karta, en film, en spellista eller en kalender. Det är därför miljön passar sidor som möter invånare."
+      },
+      {
+        "titel": "Gott om plats att beskriva",
+        "text": "Du får också mycket mer plats att beskriva än i Säker miljö. Var gärna utförlig — ju tydligare du är, desto närmare hamnar resultatet."
+      },
+      {
+        "titel": "Personuppgifter växlar tillbaka",
+        "text": "Men skriver du något med personuppgifter, som namn eller hälsa, växlar FormA(I) automatiskt tillbaka till Säker miljö. Öppen miljö är bara för sådant som är helt öppet."
+      },
+      {
+        "titel": "Skyddet följer med",
+        "text": "Organisationens skydd gäller även här: koden granskas innan den publiceras, appen får bara hämta från sajter organisationen har godkänt, och allt registreras."
+      },
+      {
+        "titel": "Bygg den publika sidan",
+        "text": "När du är nöjd trycker du här, så byggs sidan. Sedan kan du testa den och dela den vidare med en länk."
+      },
+      {
+        "titel": "Tumregeln",
+        "text": "Kom ihåg tumregeln: handlar det om medarbetare eller personuppgifter, välj Säker. Ska det ut publikt utan personuppgifter, välj Skapa. Lycka till!"
+      }
+    ]
+  },
+  "publicera": {
+    "namn": "Publicera och dela din app",
+    "knapp": "Visa mig hur — publicera och dela (1 min)",
+    "steg": [
+      {
+        "titel": "Från färdig app till delad länk",
+        "text": "Du har byggt något — nu ska andra kunna använda det. Här under Mina appar sköter du allt som händer efter bygget. Ge mig en minut, så visar jag."
+      },
+      {
+        "titel": "Här ligger allt du byggt",
+        "text": "Det här är dina appar, den senaste överst. Ingenting försvinner för att du stänger fönstret — du kan komma tillbaka när som helst."
+      },
+      {
+        "titel": "Testa innan du delar",
+        "text": "Öppna visar appen precis som andra kommer att se den. Klicka runt i den en stund innan du skickar den vidare."
+      },
+      {
+        "titel": "Förhandsvisningen är den riktiga appen",
+        "text": "Här kör appen på riktigt, inte en bild av den. Vill du se den i helskärm finns länken uppe i hörnet."
+      },
+      {
+        "titel": "Ändra något i efterhand",
+        "text": "Blev något inte som du tänkte? Redigera öppnar appen i byggaren igen. Du beskriver ändringen med ord, precis som första gången."
+      },
+      {
+        "titel": "Dela med en kollega",
+        "text": "Dela skickar appen till en kollegas e-postadress. Delningen börjar gälla först när en administratör har godkänt den, så att inget känsligt sprids av misstag."
+      },
+      {
+        "titel": "Arkivera eller radera",
+        "text": "Appar du inte använder kan du arkivera — då är de kvar men inte igång. Radera tar bort på riktigt. Organisationen gallrar dessutom automatiskt enligt sina regler."
+      },
+      {
+        "titel": "Det var hela flödet",
+        "text": "Bygg, testa, dela, arkivera. Allt du har gjort finns kvar här, och du behöver inte hålla reda på några filer. Lycka till!"
+      }
+    ]
+  },
+  "ds-admin": {
+    "namn": "DS-Admin: internetregler, klassning och gallring",
+    "knapp": "Visa mig hur — administratörsrundtur (1 min)",
+    "steg": [
+      {
+        "titel": "Kontrollrummet för administratörer",
+        "text": "Den här sidan är för dig som administrerar FormA(I). Här styr du vad appar får hämta från internet — och jag visar också var klassning och gallring sköts. En minut."
+      },
+      {
+        "titel": "Lägg till en godkänd sajt",
+        "text": "Här lägger du till en sajt som appar ska få hämta något ifrån, till exempel en karttjänst. Allt som inte står med är blockerat — det är själva poängen."
+      },
+      {
+        "titel": "Listan som gäller nu",
+        "text": "Det här är de sajter som är tillåtna just nu. Bygger någon en app som försöker nå något annat, stoppas det automatiskt utan att du behöver göra något."
+      },
+      {
+        "titel": "Bortplockade sajter",
+        "text": "Har du tagit bort en av standardsajterna hamnar den här, överstruken. Du kan ångra dig när som helst med en klickning."
+      },
+      {
+        "titel": "Klassningen sköter sig själv",
+        "text": "Klassningen behöver du inte styra manuellt. Varje app bedöms utifrån vad den ska göra, och nämns personuppgifter byggs den bara med organisationens egen AI på egen server — aldrig i molnet. Vill du ändra reglerna finns sidan Klassningsregler, med en egen rundtur."
+      },
+      {
+        "titel": "Gallringen är inbyggd",
+        "text": "Gallringen är också inbyggd. Appar, underlag och transkript rensas enligt organisationens regler, ingen behöver städa för hand. Fristerna beslutar ni på sidan Gallring, som också har en egen rundtur."
+      },
+      {
+        "titel": "Kort sagt",
+        "text": "Du bestämmer vad som får släppas ut, systemet sköter klassning och gallring, och allt loggas. Vill du se hela bilden av organisationens inbyggda skydd finns rundturen Skyddsräcken på sidan Bakom kulisserna."
+      }
+    ]
+  },
+  "transkript": {
+    "namn": "Möten blir text och anteckningar",
+    "knapp": "Visa mig hur — rundtur (1 min)",
+    "steg": [
+      {
+        "titel": "Möten blir text",
+        "text": "Här förvandlar du ett möte till text, och texten till mötesanteckningar. Allt sker på organisationens egen server. Jag visar hur på en minut."
+      },
+      {
+        "titel": "Spela in mötet",
+        "text": "Ska du spela in ett möte som pågår? Kryssa i om du vill ta med din egen mikrofon, mötesljudet från Teams-fönstret, eller båda två."
+      },
+      {
+        "titel": "Starta inspelningen",
+        "text": "Sedan trycker du på Starta inspelning. Texten växer fram medan mötet pågår, så du kan följa med och se att det blir rätt."
+      },
+      {
+        "titel": "Eller ladda upp en fil",
+        "text": "Har du redan en ljudfil, ett Word-dokument eller en PDF laddar du upp den här i stället. Du behöver inte konvertera något själv."
+      },
+      {
+        "titel": "Läs in filen",
+        "text": "Tryck här så läses filen in. Stora filer tar en liten stund — låt fliken vara öppen under tiden."
+      },
+      {
+        "titel": "Rätta och ta med dig texten",
+        "text": "Texten hamnar här och går att rätta direkt i rutan. Sedan kan du be om färdiga mötesanteckningar, kopiera texten eller ladda ner den."
+      },
+      {
+        "titel": "Det stannar hos organisationen",
+        "text": "Viktigast av allt: ljudet och texten stannar på organisationens egen server. Ingenting skickas till något företag utanför, och det som sparas gallras automatiskt. Lycka till!"
+      }
+    ]
+  },
+  "klassning": {
+    "namn": "Klassningsreglerna",
+    "knapp": "Visa mig hur — rundtur (1 min)",
+    "steg": [
+      {
+        "titel": "Klassningen är plattformens grindvakt",
+        "text": "Klassningen avgör hur känslig en app är, och därmed vilken AI som får bygga den. Den sköter sig själv — men det är här på den här sidan som du bestämmer reglerna. En minut, så visar jag."
+      },
+      {
+        "titel": "Vad som gäller när inget sägs",
+        "text": "Det här är nivån en app får när beskrivningen inte innehåller några tydliga signaler. Den ska vara den mest återhållsamma som är rimlig — hellre för försiktig än för generös."
+      },
+      {
+        "titel": "Orden som styr bedömningen",
+        "text": "Det här är orden som avgör. Nämner någon ett ord ur den första listan klassas appen som personuppgift; ett ord ur den andra lyfter den till känslig. Matchningen bryr sig inte om stor eller liten bokstav och träffar även delar av ord."
+      },
+      {
+        "titel": "Vilken AI varje klass får använda",
+        "text": "Här kopplas klass ihop med modell. Det är den här tabellen som gör att en app med personuppgifter bara kan byggas av organisationens egen AI på egen server. Att ta bort en bock stryper åtkomsten, att lägga till en lättar upp den."
+      },
+      {
+        "titel": "Provkör innan du ändrar",
+        "text": "Innan du rör reglerna: klistra in en beskrivning här och se vilken klass den skulle få och vilka ord som utlöste den. Det sparar ingenting — det är bara en provkörning."
+      },
+      {
+        "titel": "Spara — och ångra",
+        "text": "Dina ändringar sparas som ett tillägg ovanpå grundreglerna. Ångrar du dig tar Återställ dig tillbaka till baslinjen, alltid."
+      },
+      {
+        "titel": "Människan har sista ordet",
+        "text": "Automatiken bestämmer inte ensam. När den flaggar en app hamnar den i Granskning, där en administratör godkänner eller ratar bedömningen. Systemet föreslår, ni beslutar."
+      },
+      {
+        "titel": "Innan du ändrar något",
+        "text": "Kom ihåg att ändringar här slår igenom direkt på alla nya bygg. Stäm av med dataskyddssamordnaren innan du lättar upp något — det är hela poängen med att reglerna är synliga."
+      }
+    ]
+  },
+  "gallring": {
+    "namn": "Gallringen",
+    "knapp": "Visa mig hur — rundtur (1 min)",
+    "steg": [
+      {
+        "titel": "Att inte spara längre än ni får",
+        "text": "Den här sidan styr hur länge FormA(I) sparar olika uppgifter, och vad som raderas när tiden gått ut. En minut, så visar jag hur den fungerar."
+      },
+      {
+        "titel": "Huvudströmbrytaren",
+        "text": "Det här är strömbrytaren. När den är av gör den nattliga körningen ingenting annat än rapporterar vad som skulle ha raderats. Slå på den först när fristerna är beslutade av dataskyddssamordnaren och införda i dokumenthanteringsplanen."
+      },
+      {
+        "titel": "Vad som hände senast",
+        "text": "Här ser du senaste körningen. Lägg märke till att själva raderingen sker i den nattliga körningen på servern — den går medvetet inte att utlösa från en webbsida."
+      },
+      {
+        "titel": "Se resultatet i förväg",
+        "text": "Vill du veta vad som skulle försvinna trycker du här. Torrkörningen räknar och visar, men rör ingenting."
+      },
+      {
+        "titel": "Fristerna, ett uppgiftsslag i taget",
+        "text": "Här sätter du hur länge varje sorts uppgift får sparas, räknat i dagar. Ett år är 365, fem år är 1825. Lämnar du en frist tom finns det inget beslut — och då gallras ingenting alls."
+      },
+      {
+        "titel": "Spara besluten",
+        "text": "Spara beslut skriver in fristerna. Blev något fel tar Återställ dig tillbaka till baslinjen."
+      },
+      {
+        "titel": "Så hänger det ihop",
+        "text": "Ni beslutar fristerna här, servern verkställer dem på natten, och torrkörningen låter er se resultatet i förväg. Ingenting raderas bakom er rygg."
+      }
+    ]
+  },
+  "skyddsracken": {
+    "namn": "Skyddsräcken — allt som gäller alltid",
+    "knapp": "Visa mig skyddsräckena (2 min)",
+    "steg": [
+      {
+        "titel": "Skydden du inte behöver tänka på",
+        "text": "FormA(I) har ett antal inbyggda skydd som gäller varje app, varje gång, utan att någon behöver komma ihåg dem. Jag går igenom dem på ett par minuter."
+      },
+      {
+        "titel": "AI:n står i vårt eget serverrum",
+        "text": "Först och främst: modellen som bygger står på organisationens egen server. För appar med personuppgifter är den den enda som får användas — den datan lämnar aldrig huset."
+      },
+      {
+        "titel": "All kod granskas innan den publiceras",
+        "text": "Koden som AI:n skriver läses igenom automatiskt innan appen blir tillgänglig. Granskningen letar efter lösenord i koden, insmugglad körbar kod och försök att skicka data till okända adresser. Dessutom stoppas förbjudna användningar helt — du kan inte råka bygga något som bryter mot reglerna."
+      },
+      {
+        "titel": "Personuppgifter stannar hemma",
+        "text": "Beskriver någon personuppgifter klassas appen automatiskt om och byggs bara lokalt. Skulle en molnmodell ändå användas finns ett extra lager som maskerar personnummer och e-postadresser innan något skickas. Bälte och hängslen."
+      },
+      {
+        "titel": "Appen kan inte ringa hem",
+        "text": "En färdig app serveras med en låst regel för vad den får ansluta till. I Säker miljö är svaret ingenting utanför organisationens egen server — appen är instängd till det den ska göra."
+      },
+      {
+        "titel": "Två lägen, samma grundskydd",
+        "text": "De två miljöerna finns för att olika behov kräver olika frihet. Öppen miljö ger inbäddningar från en granskad lista och en kraftfullare modell — men det farligaste förblir låst även där, och persondata flyttar appen tillbaka till Säker miljö."
+      },
+      {
+        "titel": "Varje app får sitt eget datalager",
+        "text": "Appar behöver spara saker. Därför får varje app ett eget litet datalager, isolerat från de andra. Du kan spara listor och filer utan att sätta upp någon databas — och utan att data hamnar utanför."
+      },
+      {
+        "titel": "Bara du och de du väljer",
+        "text": "Hela plattformen ligger bakom inloggning med organisationens konto. Vill någon dela sin app med en kollega måste en administratör godkänna först. Ingen utomstående kan snubbla in."
+      },
+      {
+        "titel": "Spårbarhet och en vakt som larmar",
+        "text": "Allt som byggs hamnar i ett register. Två gånger om dygnet tas dessutom ett fingeravtryck av plattformens kod och inställningar. Ändras något i tysthet larmar vakten och en administratör måste titta på det."
+      },
+      {
+        "titel": "Det gäller alltid",
+        "text": "Det här är ingenting ni behöver kontrollera app för app — det gäller varje gång. Vill du styra reglerna finns tre administratörssidor med egna rundturer: Klassningsregler, Gallring och Tillåtna domäner."
+      }
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.30
+httpx>=0.27
+pydantic>=2.7
+pydantic-settings>=2.3
+pyyaml>=6.0
+# ⚠️ TAK KRÄVS. mcp 2.0 döpte om `mcp.server.fastmcp` till `mcp.server.mcpserver`,
+# och `app/mcp_server.py` importerar den gamla vägen. Utan taket hämtar nästa
+# `docker compose up --build policy` senaste versionen (2.2.0 i skrivande stund) och
+# **tjänsten startar inte** — main.py importerar mcp_server, så hela policy faller.
+# Upptäckt i genomlysningen 2026-09-08; drift kör 1.28.0 och fungerar.
+# Att gå till 2.x är ett eget arbete: se migrationsguiden i mcp:s felmeddelande.
+mcp>=1.2,<2
+# F-46: PDF/bild-läsning (lokal extraktion + OCR)
+pypdfium2>=5.14,<6
+pytesseract>=0.3.10
+pillow>=10.0
+python-multipart>=0.0.9

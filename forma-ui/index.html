@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="sv">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="FormA(I) – AI-byggverkstad" />
+    <title>FormA(I)</title>
+    <!-- Typsnitt (organisationens identitet): Roboto för brödtext, ett eget rubriktypsnitt för
+         rubriker. Roboto serveras från FormA(I) självt (@fontsource/roboto, importeras i
+         main.tsx) — ingen tredje part får användarnas IP-adresser, och CSP:n kan vara
+         strikt (F-SAK-08). ett eget rubriktypsnitt finns installerat på organisationens datorer och väljs
+         av font-family i index.css. -->
+    <!-- Tema före React mountar (ingen ljus blink i mörkt läge). Egen fil: CSP:n tillåter
+         inga inline-skript. -->
+    <script src="/tema-init.js"></script>
+  </head>
+  <body>
+    <!-- Kommunens palett (paketeringen 2026-12-03): läses när sidan körs, från policy och
+         config/profil/palett.json. Står i body, efter appens CSS, så att den vinner. Tom fil
+         när profilen saknar palett. -->
+    <link rel="stylesheet" href="/profil/palett.css" />
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+    <!-- "Skicka till Fixa": visas bara när något går fel (serveras av app-sandbox). -->
+    <script src="/app/_vendor/fixa-knapp.js" defer></script>
+  </body>
+</html>

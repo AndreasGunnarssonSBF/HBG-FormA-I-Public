@@ -1,0 +1,41 @@
+# Källkatalog för /bevakning — KONTROLLERADE RSS-flöden som en intressent kan välja
+# bland när hen sätter upp en egen bevakning. AI-förslaget får bara välja ur den här
+# listan (plus Google News-sökningar och OpenAlex, som motorn bygger själv): en modell
+# som föreslår en RSS-adress hittar ofta på en som inte finns.
+#
+# Ligger UTANFÖR config/bevakning/ med flit — allt där läses som en profil.
+#
+# Lägg bara in en källa som du har provat:
+#   docker exec formai-policy-1 python -c "from datetime import date; from app import bevakning as b; print(b.hamta_kalla({'namn':'x','typ':'rss','adress':'URL','tak':5}, date.today(), b.hamta_http, {}))"
+# Alla nedan svarade med färska poster 2026-09-30. Bara öppna, publika källor.
+#
+# SIDBEVAKNING (typ: sida) — för webbplatser utan RSS. Motorn läser nyhetslistan och tar
+# bara länkar på samma webbplats som innehåller `monster`. Första körningen blir en
+# baslinje (allt markeras som sett); därefter kommer bara nya länkar. Prova med:
+#   ... b.hamta_kalla({'namn':'x','typ':'sida','adress':'URL','monster':'/nyheter/','tak':5}, ...)
+# Prövade och förkastade 2026-09-30: Vinnova (nyhetslistan byggs med JavaScript — inga
+# länkar i HTML:en), Offentliga rummet (svarar inte).
+
+kallor:
+  # — Utlysningar (öppet API) —
+  # Vinnovas öppna data: ansökningsomgångar, bara de som är öppna eller kommande (sista dag
+  # i dag eller senare). Prövad 2026-11-18: 107 omgångar ändrade senaste 30 dagarna, 17 öppna.
+  # Passar bevakningar med behov (projektidéer), men går att välja i vilken bevakning som helst.
+  - { id: vinnova-utlysningar, namn: "Vinnova (öppna utlysningar)",       amne: "Finansiering: utlysningar och sista ansökningsdag", typ: vinnova, url: "https://data.vinnova.se/api/ansokningsomgangar", tak: 40 }
+  # — Sidbevakning —
+  - { id: digg,             namn: "DIGG (nyheter)",                      amne: "Digital förvaltning, e-legitimation, AI i staten", typ: sida, url: "https://www.digg.se/om-oss/nyheter", monster: "/nyheter/20" }
+  - { id: ai-sweden,        namn: "AI Sweden (nyheter)",                 amne: "Tillämpad AI i Sverige",          typ: sida, url: "https://www.ai.se/sv/nyheter", monster: "/sv/nyheter/" }
+  # — RSS —
+  - { id: esam,             namn: "eSam",                                 amne: "Digital samverkan i offentlig sektor", url: "https://www.esamverka.se/rss" }
+  - { id: imy,              namn: "IMY (Integritetsskyddsmyndigheten)",  amne: "Dataskydd, GDPR och AI",          url: "https://www.imy.se/nyheter/rss" }
+  - { id: skr,              namn: "SKR",                                  amne: "Kommuner och regioner",           url: "https://skr.se/4.e6f1d6318fa4a7c94db534c/12.e6f1d6318fa4a7c94db5bb0.portlet?state=rss" }
+  - { id: voister,          namn: "Voister (IT i offentlig sektor)",      amne: "Digitalisering, offentlig sektor", url: "https://www.voister.se/rss" }
+  - { id: offentliga-affarer, namn: "Offentliga Affärer",                 amne: "Upphandling och förvaltning",     url: "https://www.offentligaaffarer.se/rss" }
+  - { id: computer-sweden,  namn: "Computer Sweden",                      amne: "IT och teknik",                   url: "https://computersweden.se/feed/" }
+  - { id: internetstiftelsen, namn: "Internetstiftelsen",                 amne: "Internet och digital inkludering", url: "https://internetstiftelsen.se/feed/" }
+  - { id: vitalis,          namn: "Vitalis (e-hälsa)",                    amne: "Vård, omsorg och e-hälsa",        url: "https://vitalis.nu/feed/" }
+  - { id: adda,             namn: "ADDA",                                  amne: "Inköp och utbildning, offentlig sektor", url: "https://www.adda.se/aktuellt/rss" }
+  - { id: ms-source-europe, namn: "Microsoft Source Europe",              amne: "Microsoft, AI och moln",          url: "https://news.microsoft.com/source/europe/feed/" }
+  - { id: ms-365-blogg,     namn: "Microsoft 365-bloggen",                amne: "Microsoft 365 och Copilot",       url: "https://www.microsoft.com/en-us/microsoft-365/blog/feed/" }
+  - { id: datainnovation,   namn: "Center for Data Innovation (EU)",      amne: "EU:s data- och AI-politik",       url: "https://datainnovation.org/feed/" }
+  - { id: norden,           namn: "Nordiska ministerrådet",               amne: "Nordiskt samarbete",              url: "https://www.norden.org/sv/rss.xml" }

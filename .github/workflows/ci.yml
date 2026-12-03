@@ -1,0 +1,198 @@
+# CI för FormA(I) (Fas 7, beslut 2026-11-21).
+# - Python-tjänsterna byggs från sin EGEN Dockerfile (samma som i drift) och testas i den
+#   imagen utan nät. Bara tjänster som ändrats körs; ändras CI självt körs allt.
+# - forma-ui och supportportalen: npm ci, tester och bygge.
+# - Varje måndag (och manuellt): alla tjänster + skanning av alla låsfiler mot kända sårbarheter.
+#   GitHubs schema är bara en extra kontroll: veckokörningen startade aldrig 2026-11-23. Servern
+#   kör samma granskning själv (scripts/beroendegranskning.sh), och Driftläget larmar om den uteblir.
+# - Vid varje push och PR: gitleaks på hela git-historiken (kända fynd i .gitleaksignore) och
+#   semgrep, där bara NYA fynd i ändrad kod stoppar. Veckovis och manuellt: hela koden som rapport.
+# CI driftsätter ingenting och har inga hemligheter.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1"   # måndagar ~06:17 svensk tid
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  andringar:
+    name: Vad har ändrats
+    runs-on: ubuntu-24.04
+    outputs:
+      python: ${{ steps.val.outputs.python }}
+      node: ${{ steps.val.outputs.node }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: val
+        shell: bash
+        env:
+          HANDELSE: ${{ github.event_name }}
+          FORE: ${{ github.event.before }}
+          PR_BAS: ${{ github.event.pull_request.base.sha }}
+        run: |
+          PY=(agent-fixer app-sandbox build-runner docker-vakt fn-gateway formai-data lyssna npm-proxy policy training)
+          NODE=(forma-ui)
+          alla=0
+          if [ "$HANDELSE" = schedule ] || [ "$HANDELSE" = workflow_dispatch ]; then alla=1
+          else
+            bas=${PR_BAS:-$FORE}
+            if [ -z "$bas" ] || [ "$bas" = 0000000000000000000000000000000000000000 ] || ! git cat-file -e "$bas^{commit}" 2>/dev/null; then alla=1
+            # quotepath=off: annars citeras sökvägar med å/ä/ö ("\303\226verl…") och matchar inte
+            else git -c core.quotepath=off diff --name-only "$bas" HEAD > /tmp/andrat.txt; cat /tmp/andrat.txt
+              grep -q '^\.github/' /tmp/andrat.txt && alla=1
+            fi
+          fi
+          val() { # $1 = katalog
+            [ $alla = 1 ] && return 0
+            grep -q "^$1/" /tmp/andrat.txt
+          }
+          py=(); for s in "${PY[@]}"; do val "$s" && py+=("\"$s\""); done
+          no=(); for s in "${NODE[@]}"; do val "$s" && no+=("\"$s\""); done
+          echo "python=[$(IFS=,; echo "${py[*]}")]" >> "$GITHUB_OUTPUT"
+          echo "node=[$(IFS=,; echo "${no[*]}")]" >> "$GITHUB_OUTPUT"
+          echo "python=[${py[*]}]  node=[${no[*]}]"
+
+  python:
+    name: Python – ${{ matrix.tjanst }}
+    needs: andringar
+    if: needs.andringar.outputs.python != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        tjanst: ${{ fromJSON(needs.andringar.outputs.python) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Bygg tjänstens image (egen Dockerfile)
+        run: docker build -q -t "ci/${{ matrix.tjanst }}:base" "./${{ matrix.tjanst }}"
+      - name: Bygg testlagret
+        run: docker build -q -t "ci/${{ matrix.tjanst }}:test" --build-arg "BASE=ci/${{ matrix.tjanst }}:base" -f .github/ci/Dockerfile.test .github/ci
+      - name: pytest utan nät
+        shell: bash
+        run: |
+          s="${{ matrix.tjanst }}"
+          if ! ls "$s"/tests/test_*.py >/dev/null 2>&1; then echo "Inga tester i $s – bara bygget provas."; exit 0; fi
+          docker run --rm --network none -v "$PWD:/repo:ro" -w "/repo/$s" \
+            -e PYTHONPATH="/repo/$s" -e HOME=/tmp "ci/$s:test" \
+            timeout 1500 python -m pytest tests -p no:cacheprovider -q -rfE --color=no
+
+  node:
+    name: Node – ${{ matrix.katalog }}
+    needs: andringar
+    if: needs.andringar.outputs.node != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        katalog: ${{ fromJSON(needs.andringar.outputs.node) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.katalog }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
+
+  sakerhet:
+    name: Hemligheter och kodmönster
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # Samma images och versioner som kodgenomgången (kodgenomgang-verktyg/docker-images.lock.txt).
+      GITLEAKS: zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f   # v8.30.1
+      SEMGREP: semgrep/semgrep@sha256:cc1b68266f267878b39739373ea9985b9a78e5d64497dd875c8de100b22695ed         # 1.184.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: gitleaks – hela git-historiken
+        shell: bash
+        run: |
+          # Kända, bedömda fynd står i .gitleaksignore. Ett nytt fynd: rulla nyckeln först, och
+          # lägg till raden först när den är mätt död (eller bedömd som falsklarm).
+          docker run --rm --network none -v "$PWD:/repo:ro" -w /repo \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
+            "$GITLEAKS" git /repo --redact --no-banner --log-level warn \
+            --config /repo/.gitleaks.toml --gitleaks-ignore-path /repo/.gitleaksignore
+      - name: semgrep – nya fynd i ändrad kod
+        if: always()
+        shell: bash
+        env:
+          HANDELSE: ${{ github.event_name }}
+          FORE: ${{ github.event.before }}
+          PR_BAS: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # 56 kända fynd (2026-11-23) är bedömda i kodgenomgången och stoppar inte. Ett nytt fynd
+          # stoppar: rätta koden, eller skriv `# nosemgrep: <regel>` med skälet på raden ovanför.
+          regler=(--config p/python --config p/typescript --config p/react --config p/dockerfile --config p/owasp-top-ten)
+          bas=${PR_BAS:-$FORE}
+          lage=()
+          if [ "$HANDELSE" = push ] || [ "$HANDELSE" = pull_request ]; then
+            if [ -n "$bas" ] && [ "$bas" != 0000000000000000000000000000000000000000 ] && git cat-file -e "$bas^{commit}" 2>/dev/null; then
+              lage=(--baseline-commit "$bas" --error)
+              echo "Bara nya fynd jämfört med ${bas:0:8} stoppar."
+            else
+              echo "Ingen jämförelsepunkt: hela koden visas som rapport och stoppar inte."
+            fi
+          else
+            echo "Veckovis eller manuellt: hela koden visas som rapport och stoppar inte."
+          fi
+          docker run --rm -e SEMGREP_SEND_METRICS=off -e SEMGREP_ENABLE_VERSION_CHECK=0 \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
+            -v "$PWD:/src" -w /src "$SEMGREP" semgrep scan --metrics=off "${regler[@]}" \
+            --exclude node_modules --timeout 60 "${lage[@]}" .
+
+  beroenden:
+    name: Kända sårbarheter i låsfilerna
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: pip-audit per requirements.lock
+        shell: bash
+        run: |
+          python -m pip install --quiet "pip-audit==2.10.1"
+          fel=0
+          for lock in $(find . -name requirements.lock -not -path '*/node_modules/*' | sort); do
+            echo "::group::$lock"
+            pip-audit -r "$lock" --no-deps --disable-pip --progress-spinner off || fel=1
+            echo "::endgroup::"
+          done
+          exit $fel
+      - name: npm audit (höga och kritiska)
+        if: always()
+        shell: bash
+        run: |
+          fel=0
+          for d in forma-ui build-runner/buildbox/toolchain; do
+            echo "::group::$d"
+            (cd "$d" && npm audit --package-lock-only --audit-level=high) || fel=1
+            echo "::endgroup::"
+          done
+          exit $fel

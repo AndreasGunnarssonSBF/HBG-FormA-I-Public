@@ -1,0 +1,7 @@
+[
+  {"q": "Hur ansöker jag om semester?", "doc": "semester"},
+  {"q": "Vad gäller vid distansarbete?", "doc": "distans"},
+  {"q": "Hur bokar jag ett konferensrum?", "doc": "konferens"},
+  {"q": "Vem kontaktar jag vid en IT-incident?", "doc": "incident"},
+  {"q": "Vilka regler gäller för representation?", "doc": "representation"}
+]

@@ -1,0 +1,69 @@
+# Dependabot (Fas 7, beslut 2026-11-21). Öppnar PR:er – mergar och driftsätter aldrig själv.
+# Varje PR körs genom CI (.github/workflows/ci.yml). Driftsättning kräver som vanligt ett uttryckligt ja.
+#
+# Python: INTE här. Tjänsterna installerar med `-c requirements.lock`, och Dependabot läser bara
+# requirements.txt – en PR därifrån skulle krocka med låsfilen. Python täcks av CI-jobbet
+# "Kända sårbarheter i låsfilerna" (pip-audit varje måndag) och uppgraderas för hand per tjänst.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directories:
+      - "/forma-ui"
+      - "/build-runner/buildbox/toolchain"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Stockholm
+    open-pull-requests-limit: 5
+    groups:
+      npm-sma-uppdateringar:
+        update-types: [minor, patch]
+    labels: [beroenden]
+
+  # FROM-raderna är låsta till digest (F-SAK-13); Dependabot byter digest i en egen PR.
+  - package-ecosystem: docker
+    directories:
+      - "/agent-fixer"
+      - "/app-sandbox"
+      - "/build-runner"
+      - "/build-runner/buildbox"
+      - "/docker-vakt"
+      - "/formai-data"
+      - "/lyssna"
+      - "/policy"
+      - "/training"
+      - "/forma-ui"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Stockholm
+    open-pull-requests-limit: 5
+    groups:
+      basimages:
+        patterns: ["*"]
+    labels: [beroenden]
+
+  # Tredjepartsimages i compose (traefik, oauth2-proxy, redis, postgres, litellm, ollama …).
+  - package-ecosystem: docker-compose
+    directories:
+      - "/"
+      - "/deploy/skapa"
+      - "/deploy/cutover"
+      - "/deploy/felfixare"
+      - "/deploy/sso"
+      - "/deploy/lyssna"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Stockholm
+    open-pull-requests-limit: 5
+    labels: [beroenden]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly
+    labels: [beroenden]

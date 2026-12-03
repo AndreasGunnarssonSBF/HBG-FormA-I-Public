@@ -1,0 +1,73 @@
+# =============================================================================
+#  Kopplingar — externa källor som SERVERN hämtar till en apps ./data (pilot 2026-10-05)
+#  Motor: app-sandbox/app/kopplingar.py · adaptrar: app-sandbox/app/kopplingskallor.py
+#  Körs varje natt: scripts/kopplingar.sh · underlag: KOPPLINGAR_pilot_KF.md
+#
+#  Monteras skrivskyddat i app-sandbox (/config/kopplingar.yaml). En ändring här når
+#  servern vid nästa `git pull` — ingen ombyggnad.
+#
+#  NYCKLAR STÅR ALDRIG HÄR. `hemlighet` är ett FILNAMN i värdens
+#  /opt/formai/secrets/kopplingar/ (chmod 600, monterad skrivskyddat som /run/kopplingar).
+#
+#  Regler (valideras):
+#   * klass: öppen eller intern — kopplingar hämtar bara SAMMANSTÄLLD statistik. En
+#     koppling med klass intern får inte skriva i en app som är klassad öppen.
+#     Pilotens tre är ÖPPNA (2026-10-05): summor utan personer — KF vill kunna dela panelen
+#     bredare än med namngivna kollegor, och en intern app byggs dessutom med den lokala
+#     modellen. Search Consoles sökord tas bara med vid minst `min_visningar` visningar
+#     (ett sällsynt sökord kan vara ett namn). KF bekräftar klassningen som dataägare.
+#   * agare: den som ansvarar för kopplingen och datan (verksamheten, inte vi).
+#   * aktiv: false tills nyckeln finns, appen är byggd och ägaren sagt ja. Prova först:
+#       docker exec formai-app-sandbox-1 python -m app.kopplingar_kor --koppling=ID --torr
+#
+#  Appen läser datan på ./data/<samling_prefix><serie>, t.ex. ./data/matomo_besok, och
+#  ./data/koppling_status för när hämtningen senast lyckades.
+# =============================================================================
+
+kopplingar:
+
+  # Webbstatistik från organisationens Matomo — besök per dag, mest besökta sidor, trafikkällor,
+  # enhetstyper. Ingen besökslogg (Live.*), inga IP-adresser; sidadresser utan ?frågedel.
+  - id: kf-matomo
+    typ: matomo
+    aktiv: false
+    app: ""                                 # appens id (app-xxxxxxxx) när den är byggd
+    agare: fornamn.efternamn@kommun.example
+    klass: öppen
+    hemlighet: kf-matomo-token              # Matomo: token_auth för en användare med ENDAST visningsrätt
+    installningar:
+      bas_url: ""                           # t.ex. https://matomo.kommun.example — från KF/webbteamet
+      site_id: null                         # webbplatsens id i Matomo
+      dagar: 30
+
+  # Sökstatistik från Google Search Console — klick, visningar, CTR och position per dag,
+  # topp 100 sökord och sidor. Google utelämnar själv sällsynta sökfrågor.
+  - id: kf-search-console
+    typ: search_console
+    aktiv: false
+    app: ""
+    agare: fornamn.efternamn@kommun.example
+    klass: öppen
+    hemlighet: kf-search-console.json       # tjänstekontots JSON-nyckel (Google Cloud)
+    installningar:
+      webbplats: ""                         # "sc-domain:kommun.example" eller "https://kommun.example/"
+      dagar: 28
+      min_visningar: 50                     # sökord med färre visningar tas inte med (kan vara ett namn)
+
+  # Nyhetsbrevsstatistik från Ungapped — VÄNTAR på Ungappeds API-dokumentation.
+  # Bara fälten i `falt` sparas (vitlista): aldrig prenumeranter, mottagare eller
+  # enskilda enkätsvar. Namnge räknefält antal_… (t.ex. antal_oppnade).
+  - id: kf-ungapped
+    typ: ungapped
+    aktiv: false
+    app: ""
+    agare: fornamn.efternamn@kommun.example
+    klass: öppen
+    hemlighet: kf-ungapped-nyckel
+    installningar:
+      bas_url: https://api.ungapped.com
+      sokvag: ""                            # bekräftas med Ungapped, t.ex. /v1/campaigns
+      lista: ""                             # nyckeln i svaret som håller listan (tom = svaret är listan)
+      id_falt: id
+      auth: bearer                          # eller header:<namn>
+      falt: {}                              # {källfält: vårt fält}, t.ex. {name: kampanjnamn, sent: antal_skickade}

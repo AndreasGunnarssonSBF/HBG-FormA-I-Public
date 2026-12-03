@@ -1,0 +1,98 @@
+# =============================================================================
+#  Överlägg — Lyssna, FormA(I):s egen mötesbot för Teams.
+#  Lägger BARA till en ny container. Rör inte policy/forma-ui/whisper.
+#
+#     docker compose -f docker-compose.yml -f deploy/lyssna/compose.lyssna.yml \
+#                    up -d --build lyssna
+#
+#  INGEN Traefik-router, INGEN tunnel-ingress, INGET publikt namn. Lyssna nås
+#  bara från formai-net, och vägen in för människor är policy-tjänstens /moten —
+#  som sitter bakom Entra-SSO och funktionsflaggan "moten". En bot som kan öppna
+#  en webbläsare mot internet ska inte själv gå att nå utifrån.
+#
+#  RESURSTAKEN ÄR POÄNGEN, INTE EN DETALJ. En Chromium i ett Teams-möte tar
+#  1–2 av serverns 6 kärnor. Utan `cpus` konkurrerar den med byggen, chatt och
+#  whisper — och whisper är samma CPU som ska transkribera mötet den spelar in.
+#  Mätningen som ligger bakom siffrorna: RoomRadar/ANALYS_RoomRadar_kapacitet_och_iphone.md
+# =============================================================================
+
+services:
+
+  lyssna:
+    build:
+      context: ./lyssna
+    image: formai-lyssna:local
+    restart: unless-stopped
+    environment:
+      LYSSNA_DATA: /data
+      # Kommunprofil (adresser.py). Tomt = Exempelbys värden.
+      FORMAI_ORG_NAMN: "${FORMAI_ORG_NAMN:-}"
+      FORMAI_ORG_GENITIV: "${FORMAI_ORG_GENITIV:-}"
+      FORMAI_ORG_ORT: "${FORMAI_ORG_ORT:-}"
+      FORMAI_MEJLDOMANER: "${FORMAI_MEJLDOMANER:-}"
+      FORMAI_DRIFTLEVERANTOR: "${FORMAI_DRIFTLEVERANTOR:-}"
+      FORMAI_KARTA_MITT: "${FORMAI_KARTA_MITT:-}"
+      WHISPER_URL: "http://whisper:9000"
+      # Måste matcha WHISPER__MODEL i bas-composen, annars 404 "Model not supported".
+      WHISPER_MODEL: "${WHISPER_MODEL:-PierreMesure/kb-whisper-large-ct2}"
+      LYSSNA_SINK: mote
+      LYSSNA_SEGMENT_SEK: "${LYSSNA_SEGMENT_SEK:-30}"
+      # Ett möte i taget tills någon MÄTT att två får plats. Höj inte på känsla.
+      LYSSNA_MAX_SAMTIDIGA: "${LYSSNA_MAX_SAMTIDIGA:-1}"
+      # Släpper ingen in boten ur lobbyn ger den upp efter fem minuter i stället
+      # för att stå kvar och hålla en webbläsare igång resten av dagen.
+      LYSSNA_LOBBY_TIMEOUT: "${LYSSNA_LOBBY_TIMEOUT:-300}"
+      LYSSNA_MAX_MOTE_MIN: "${LYSSNA_MAX_MOTE_MIN:-180}"
+      # Tystnadsvakt. Ett möte tar slut på två sätt och bara det ena syns i
+      # Teams gränssnitt: avslutas mötet för alla kastas boten ut, men LÄMNAR
+      # arrangören bara fortsätter mötet — och boten satt kvar och spelade in
+      # tystnad i sex minuter vid första riktiga e2e (2026-09-08). Kommer det
+      # ingen ny text på så här många minuter går boten hem själv.
+      LYSSNA_TYSTNAD_MIN: "${LYSSNA_TYSTNAD_MIN:-10}"
+      # Transkriptet mejlas till den SSO-adress som skickade in boten.
+      # ⚠️ PILOT (beslut 2026-09-08): reläet nedan är felfixarens privata Gmail,
+      # alltså EXTERNT. Ljudet och transkriberingen stannar på organisationens server,
+      # men mejlet gör det inte. Sätt LYSSNA_SMTP_*/LYSSNA_MAIL_FROM till organisationens
+      # eget relä för att byta väg — de går före FIXER_* och släcker samtidigt
+      # pilotvarningen i mejlet automatiskt (mejl.externt_rela()).
+      LYSSNA_SMTP_HOST: "${LYSSNA_SMTP_HOST:-}"
+      LYSSNA_SMTP_PORT: "${LYSSNA_SMTP_PORT:-}"
+      LYSSNA_SMTP_USER: "${LYSSNA_SMTP_USER:-}"
+      LYSSNA_SMTP_PASS: "${LYSSNA_SMTP_PASS:-}"
+      LYSSNA_MAIL_FROM: "${LYSSNA_MAIL_FROM:-}"
+      FIXER_SMTP_HOST: "${FIXER_SMTP_HOST:-}"
+      FIXER_SMTP_PORT: "${FIXER_SMTP_PORT:-587}"
+      FIXER_SMTP_USER: "${FIXER_SMTP_USER:-}"
+      FIXER_SMTP_PASS: "${FIXER_SMTP_PASS:-}"
+      FIXER_SMTP_STARTTLS: "${FIXER_SMTP_STARTTLS:-true}"
+      FIXER_MAIL_FROM: "${FIXER_MAIL_FROM:-}"
+    volumes:
+      - lyssnadata:/data      # transkript (JSON). Ljudet raderas när det blivit text.
+    networks: [formai-net]
+    depends_on: [whisper]
+    # Chromium delar minne mellan processer; standardens 64 MB räcker inte.
+    # (Vi kör ändå --disable-dev-shm-usage, men marginalen kostar inget.)
+    shm_size: "512mb"
+    # F-SAK-12 (2026-11-23): kör som bot (uid 1000). Skrivskyddat rotfilsystem; Xvfb, pulseaudio
+    # och Chromium skriver i /tmp och HOME (tmpfs). Provat: 20/20 friska, mote-sinken finns,
+    # Chromium med botens flaggor får ljud och bild, ffmpeg spelar in från mote.monitor.
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+      - /home/bot:uid=1000,gid=1000,mode=0700,size=256m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 2.0
+    mem_limit: 3g
+    healthcheck:
+      # /halsa svarar även när ljudlagret är trasigt — men rapporterar det i
+      # fältet "sink". Här räcker att API:t lever; sinken kontrolleras vid start
+      # av varje möte (session.py), där den faktiskt spelar roll.
+      test: ["CMD-SHELL", "python3 -c \"import httpx,sys; sys.exit(0 if httpx.get('http://localhost:8100/halsa',timeout=5).status_code==200 else 1)\""]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  lyssnadata:

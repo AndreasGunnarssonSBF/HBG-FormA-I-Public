@@ -1,0 +1,83 @@
+# Spår C (C2): recognizer-registry för Presidio-analyzern (PII-maskning).
+# Laddas via RECOGNIZER_REGISTRY_CONF_FILE. Denna conf ERSÄTTER standardlistan, så vi
+# listar de inbyggda (regex-baserade, språkoberoende → fungerar på svensk text) vi vill
+# behålla + en svensk personnummer-recognizer.
+#
+# PERSON/namn (NER) utelämnas i v1: det kräver en svensk spaCy-modell (sv_core_news_*)
+# som inte är inbakad i imagen och inte kan laddas ner (0 egress). Regex-entiteterna
+# nedan är de mest träffsäkra för maskning före moln. Maskning = backstop, inte enda
+# skyddet (klassnings-grinden är primär).
+global_regex_flags: 26
+supported_languages:
+  - en
+recognizers:
+  - name: EmailRecognizer
+    type: predefined
+  - name: PhoneRecognizer
+    type: predefined
+  - name: CreditCardRecognizer
+    type: predefined
+  - name: IbanRecognizer
+    type: predefined
+  - name: "Svenskt personnummer"
+    supported_languages:
+      - language: en
+        context: [personnummer, pnr, personnr, födelsenummer, samordningsnummer]
+    patterns:
+      - name: "personnummer 12 siffror"
+        regex: '\b(19|20)\d{6}[-+]?\d{4}\b'
+        score: 0.85
+      - name: "personnummer 10 siffror"
+        regex: '\b\d{6}[-+]\d{4}\b'
+        score: 0.7
+    supported_entity: "SE_PERSONNUMMER"
+    type: custom
+    enabled: true
+
+  # Presidios inbyggda PhoneRecognizer bygger på `phonenumbers` med region `en` och
+  # missar svenska nummer skrivna som vi skriver dem: `070-123 45 67` gick rakt igenom
+  # (uppmätt 2026-09-09). Luckan var lågprioriterad när klassningen var sträng — sedan
+  # öppen blev default (2026-09-10) bär maskningen mer vikt, och då är den inte det.
+  #
+  # ⚠️ Mönstren kräver ett INLEDANDE 0 eller +46 och förbjuder siffra direkt före/efter.
+  # Utan det äter de personnummer (`850101-1234`), belopp och årtal. Fasta nummer kräver
+  # dessutom en separator efter riktnummret — `08 123 456` är ett nummer, `08123456` är
+  # lika ofta ett ordernummer.
+  - name: "Svenskt telefonnummer"
+    supported_languages:
+      - language: en
+        context: [telefon, telefonnummer, mobil, mobilnummer, tel, växel, kontakt, ring]
+    patterns:
+      - name: "mobil 07x"
+        regex: '(?<!\d)(?:\+46[ -]?|0)7[02369][ -]?\d{3}[ -]?\d{2}[ -]?\d{2}(?!\d)'
+        score: 0.8
+      - name: "internationellt +46"
+        regex: '(?<!\d)\+46[ -]?\d{1,3}[ -]?\d{2,3}[ -]?\d{2}[ -]?\d{2}(?!\d)'
+        score: 0.7
+      - name: "fast nummer med riktnummer och separator"
+        regex: '(?<!\d)0[1-9]\d{0,2}[ -]\d{2,3}[ ]?\d{2}[ ]?\d{2}(?!\d)'
+        score: 0.6
+    supported_entity: "SE_TELEFONNUMMER"
+    type: custom
+    enabled: true
+
+  # P-1 (kodgenomgången 2026-11-21): gatuadresser. Namn och adresser maskades aldrig, så
+  # klassningen var enda skyddet (K-1). Ett gatunamn som sammansatt ord med ett vanligt
+  # svenskt efterled + husnummer: "Storgatan 5", "Drottninggatan 12B", "kullagatan 3 a".
+  # Kräver minst två bokstäver FÖRE efterledet, så att "på vägen 3 gånger" inte träffar.
+  #
+  # ⚠️ Begärs BARA på chattvägen (policy/app/pii.py). Byggen, apparnas PII-larm och
+  # litellm-guardrailen begär sina egna listor utan SE_ADRESS: en maskad adress i genererad
+  # kod förstör appen, och öppna appar om organisationens platser ("Stortorget 1") skulle ge
+  # falska PII-larm. Presidio returnerar bara de entiteter anroparen ber om.
+  - name: "Svensk gatuadress"
+    supported_languages:
+      - language: en
+        context: [adress, gatuadress, bor, boende, bostad, folkbokförd, hemadress]
+    patterns:
+      - name: "gatunamn + husnummer"
+        regex: '(?<![\w])[a-zåäöéü]{2,}(?:gatan|vägen|gränd|gränden|torget|allén|backen|stigen|leden|platsen|esplanaden|promenaden|kajen|liden|slingan|stråket)[ ]\d{1,4}(?:[ ]?[a-h](?![\w]))?(?![\w])'
+        score: 0.6
+    supported_entity: "SE_ADRESS"
+    type: custom
+    enabled: true

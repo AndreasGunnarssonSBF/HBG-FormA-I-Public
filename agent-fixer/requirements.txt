@@ -1,0 +1,19 @@
+fastapi
+uvicorn[standard]
+httpx
+python-multipart
+pyyaml
+# ---- Testgrinden (2026-11-09) ----------------------------------------------------
+# Spärren "tester gröna" (app/sparrar.py) kör testsviterna för app-sandbox, policy,
+# training och agent-fixer INNE i den här containern, i agentens worktree. Deras
+# beroenden måste därför finnas här — annars blir utfallet "kunde inte köras", och
+# då går ändringen aldrig ut automatiskt. Håll i takt med tjänsternas requirements.txt.
+pytest>=8
+pytest-asyncio>=0.23
+pydantic>=2.7
+pydantic-settings>=2.3
+cryptography
+mcp>=1.2,<2
+pypdfium2>=5.14,<6
+pytesseract>=0.3.10
+pillow>=10.0

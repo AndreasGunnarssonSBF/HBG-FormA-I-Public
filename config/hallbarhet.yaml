@@ -1,0 +1,24 @@
+# =============================================================================
+#  Hållbarhetsmätning — gör resurs-/energiåtgång synlig per app
+#  (Digital Ethics: hållbarhet. Mät och minska miljöpåverkan.)
+#
+#  Energiproxy: GROVA schabloner för att göra förbrukning SYNLIG — inte exakt
+#  mätning. Justera mot egna mätningar på servern. Måttet aggregeras per app och
+#  visas i AI-registret så att resurstunga appar syns.
+# =============================================================================
+
+version: "1.0"
+enhet: "Wh"
+
+# Skattad energi per 1000 tokens (Wh), per modell.
+faktor_per_1k_tokens:
+  formai-coder: 0.4        # lokal 27B på GPU
+  formai-cloud: 0.3
+  formai-frontier: 0.6
+  default: 0.4
+
+# Skattad energi per genererad bild (Wh).
+faktor_per_bild_wh: 2.5
+
+# Tröskel: app med skattad förbrukning över detta markeras som resurstung.
+hog_forbrukning_wh: 500

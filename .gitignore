@@ -1,0 +1,29 @@
+# Hemligheter och serverns egen konfiguration – checka aldrig in
+.env
+*.env
+.env.bak*
+*.pem
+*.key
+certifikat/*
+!certifikat/README.md
+
+# Skrivs av install.sh på servern
+*.mall
+deploy/tls/dynamisk/tls.yml
+crontab.forslag
+formai-byggnat.cron
+*.log
+/backup/
+.*_state
+/vendor/*
+!/vendor/bilder/
+
+# Byggen och verktyg
+node_modules/
+dist/
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+*.swp
+.DS_Store

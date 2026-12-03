@@ -8,3 +8,7 @@ useDefault = true
 [[allowlists]]
 description = "Kodgranskningens tester innehåller medvetet påhittade nycklar (de ska fångas av granskningen)"
 paths = ['''^app-sandbox/tests/(test|e2e)_codereview\.py$''']
+
+[[allowlists]]
+description = "Den lokala provmiljöns påhittade huvudnyckel (docker-compose.local.yml, tools/mock_model) – ingen riktig nyckel"
+regexes = ['''sk-local-master''']

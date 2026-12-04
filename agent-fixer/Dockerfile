@@ -24,5 +24,9 @@ COPY app/ ./app/
 EXPOSE 8080
 # USER sist: pip måste installera som root i site-packages, annars hamnar uvicorn
 # i ~/.local/bin utanför PATH (driften 2026-11-21: "uvicorn: executable file not found").
+# En ny namngiven volym på /data ärver katalogens ägare från imagen. Utan raden blir den
+# root-ägd och appen dör på PermissionError vid start (provinstallation 2026-12-04).
+# En befintlig volym påverkas inte.
+RUN mkdir -p /data && chown 1000:1000 /data
 USER 1000:1000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]

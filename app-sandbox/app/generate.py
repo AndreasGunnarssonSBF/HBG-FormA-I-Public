@@ -40,6 +40,17 @@ from .pii import guardrails_for, maskera_meddelanden
 # Tak för svarslängd vid BYGG (appar är större än vanliga chat-svar). Gatewayens
 # kontextfönster är 32k; 16k svar ryms med ~16k kvar till prompten. Speglar bolt.
 BUILD_MAX_TOKENS = 16384
+
+
+def _stall_sekunder(varde: str | None, standard: float = 150.0) -> float:
+    """Hur länge genereringen väntar på gatewayen utan att få något (FORMAI_MAX_STALL_SECS,
+    30–3600 s). Fel form eller tomt värde ger standard."""
+    try:
+        v = float((varde or "").strip())
+    except ValueError:
+        return standard
+    return min(max(v, 30.0), 3600.0) if v == v else standard
+
 # Taket är MODELLBEROENDE. 16k räcker inte för molnmodellerna när en app vuxit: en fil
 # skrivs alltid ut i sin helhet, och en App.tsx på 56k tecken (≈16k tokens) kunde ALDRIG
 # rymmas — svaret höggs av mitt i filen (finish_reason=length), inget fil-block blev
@@ -936,7 +947,9 @@ async def generate_sse(prompt: str, model: str, messages: list | None = None,
         # error-event i stället för att hänga för evigt. Pumpen avbryts aldrig mitt i en
         # httpx-läsning (det skulle korrumpera strömmen).
         HEARTBEAT_SECS = 15.0
-        MAX_STALL_SECS = 150.0
+        # FORMAI_MAX_STALL_SECS: en installation utan GPU (provläget) behöver längre tid före första
+        # token – modellen läser in byggprompten på CPU i flera minuter. Standard 150 s.
+        MAX_STALL_SECS = _stall_sekunder(os.getenv("FORMAI_MAX_STALL_SECS"))
         queue: asyncio.Queue = asyncio.Queue()
         SENTINEL = object()
 

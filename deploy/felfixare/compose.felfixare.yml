@@ -99,7 +99,7 @@ services:
       FIXER_PRESIDIO_ANALYZER_URL: "http://presidio-analyzer:3000"
       FIXER_PRESIDIO_ANONYMIZER_URL: "http://presidio-anonymizer:3000"
     volumes:
-      - /opt/formai:/repo               # huvudrepot — worktree skapas HÄR (samma .git)
+      - ${FORMAI_REPO_DIR:-/opt/formai}:/repo   # huvudrepot — worktree skapas HÄR (samma .git)
       - felfixare-data:/data                  # uploads + reports.db + worktrees (överlever omstart)
     # formai-net: litellm + Traefik + app-sandbox (som skickar fel hit).
     # pii-net (2026-11-09): BARA för Presidio-maskningen. Internt nät, ingen utgång.

@@ -32,6 +32,16 @@ Molnmodeller (om ni slår på dem) styrs av ert avtal med leverantören.
 | BusyBox | GPL-2.0 | används bara för att skapa nät vid start |
 | n8n (valfri, profilen `n8n`) | Sustainable Use License | inte öppen källkod i OSI-mening; intern användning är tillåten |
 
+## Typsnitt
+
+| Typsnitt | Hur | Licens |
+|---|---|---|
+| Roboto | byggs in i gränssnittet från `@fontsource/roboto` och serveras från er egen server (ingen Google Fonts) | SIL Open Font License 1.1 |
+| Archivo | bara namngivet som förstahandsval för rubriker; följer inte med – finns det inte på datorn används Roboto | SIL Open Font License 1.1 |
+
+Vill ni ha er egen typografi: lägg typsnittet först i `font-family` i `forma-ui/src/index.css`
+och kontrollera att licensen tillåter webbanvändning.
+
 ## Paket
 
 Python- och npm-beroendena står i respektive tjänsts `requirements.lock` och

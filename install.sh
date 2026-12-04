@@ -122,6 +122,7 @@ hemlig OAUTH2_REDIS_PASSWORD
 tom OAUTH2_PROXY_COOKIE_SECRET && satt OAUTH2_PROXY_COOKIE_SECRET "$(openssl rand -hex 16)"
 mkdir -p vendor certifikat
 satt VENDOR_HOST_DIR "$(pwd)/vendor"
+satt FORMAI_REPO_DIR "$(pwd)"
 
 # ---------------------------------------------------------------------------
 rubrik "3. TLS och compose-filer"
@@ -213,7 +214,10 @@ if [ -z "$MODELL" ]; then MODELL=$([ $GPU = 1 ] && echo "qwen3.8:27b" || echo "q
 # modellen, så att öppen information också fungerar – och stannar på servern. Med nyckel i .env
 # och en ny körning av install.sh går de till molnet igen (bara för öppen klass, se BESLUT.md).
 OA=$(hamta OPENAI_API_KEY); AN=$(hamta ANTHROPIC_API_KEY)
+# Utan GPU får gatewayen vänta längre på första token (se deploy/cpu/utan-gpu.yml).
+STROM=$([ $GPU = 1 ] && echo 300 || echo 1200)
 sed -e "s#openai/qwen3\.8:27b\$#openai/$MODELL#" -e "s#openai/qwen3\.8:27b  #openai/$MODELL  #" \
+    -e "s#stream_timeout: 300\$#stream_timeout: $STROM#" -e "s#stream_timeout: 300 #stream_timeout: $STROM #" \
     litellm/config.yaml.mall \
   | awk -v m="$MODELL" -v oa="$OA" -v an="$AN" '
       /^  - model_name: /{blk=$3}
@@ -242,7 +246,35 @@ rubrik "4. Bygg och starta"
 docker build -q -t forma-buildbox:local ./build-runner/buildbox >/dev/null
 docker build -q -t forma-fnbox:local ./build-runner/fnbox >/dev/null
 docker compose build
+
+# Ägarskap i de namngivna volymerna. Tjänsterna kör utan root (policy 10003 med grupp 1000,
+# app-sandbox och felfixaren 1000, training 10001, whisper 1000), men en ny volym blir
+# root-ägd. Samma läge som i drift: projekt-roten root:1000 med sticky-bit (1775), så att
+# policy och app-sandbox båda kan skapa appkataloger men inte radera varandras filer.
+# Bara volymernas rotkatalog ändras – befintligt innehåll rörs inte. Säkert att köra igen.
+agarskap() {  # agarskap TJÄNST "kommandon"
+  docker compose run --rm --no-deps -T --user 0 --cap-add CHOWN --cap-add FOWNER \
+    --entrypoint sh "$1" -c "$2" >/dev/null 2>&1 \
+    || echo "  varning: kunde inte sätta ägarskap i $1 (verifiera.sh visar om något inte går att skriva)"
+}
+agarskap policy      'chown 10003:10003 /app/rag'
+agarskap training    'chown 10001:10001 /app/data'
+agarskap whisper     'chown 1000:1000 /data'
+agarskap agent-fixer 'chown 1000:1000 /data'
+
 docker compose up -d
+# Gatewayen läser litellm/config.yaml bara vid start, och up -d startar inte om en container
+# vars compose-definition är oförändrad. Utan omstart slår t.ex. ett modellbyte inte igenom.
+docker compose restart litellm >/dev/null
+for _ in $(seq 1 60); do
+  [ "$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q litellm)" 2>/dev/null)" = healthy ] && break
+  sleep 3
+done
+
+# projekt-volymen delas med app-sandbox. Docker kopierar app-sandbox-imagens ägare till en tom
+# volym när containern skapas, så roten sätts först när alla containrar finns.
+agarskap policy      'chown root:1000 /app/projekt && chmod 1775 /app/projekt'
+gron "volymernas ägarskap satt"
 
 printf 'väntar på policy-tjänsten'
 for _ in $(seq 1 90); do

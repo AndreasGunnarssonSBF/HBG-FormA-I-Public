@@ -28,6 +28,19 @@ for s in $FORVANTADE; do
 done
 OHALSA=$(docker compose ps --format '{{.Service}} {{.Health}}' 2>/dev/null | awk '$2=="unhealthy"{print $1}')
 [ -z "$OHALSA" ] && ok "ingen tjänst är unhealthy" || nej "unhealthy: $OHALSA"
+# Engångstjänster (t.ex. build-net-init) avslutas med 0 med avsikt – bara annan slutkod är fel.
+OMSTART=$(docker compose ps -a --format '{{.Service}} {{.State}} {{.ExitCode}}' 2>/dev/null | awk '$2=="restarting" || $2=="dead" || ($2=="exited" && $3!="0") {print $1}' | sort -u | tr '\n' ' ')
+[ -z "$OMSTART" ] && ok "ingen tjänst startar om eller har stannat" || nej "startar om/stannat: $OMSTART(docker compose logs <tjänst>)"
+
+# Varje skrivbar volym måste gå att skriva i för den användare tjänsten kör som.
+EJSKRIV=""
+for c in $(docker compose ps -q 2>/dev/null); do
+  s=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$c")
+  for d in $(docker inspect -f '{{range .Mounts}}{{if and (eq .Type "volume") .RW}}{{.Destination}} {{end}}{{end}}' "$c"); do
+    docker exec "$c" sh -c "test -w '$d'" 2>/dev/null || EJSKRIV="$EJSKRIV $s:$d"
+  done
+done
+[ -z "$EJSKRIV" ] && ok "alla volymer går att skriva i" || nej "går inte att skriva i:$EJSKRIV (kör ./install.sh igen – den sätter ägarskapen)"
 
 echo "2. Policy, gatewayen och den lokala modellen"
 if docker compose exec -T policy python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)" >/dev/null 2>&1; then
@@ -39,11 +52,14 @@ SVAR=$(docker compose exec -T -e NYCKEL="$(hamta BOLT_VIRTUAL_KEY)" policy pytho
 import json, os, urllib.request
 req = urllib.request.Request(
     "http://litellm:4000/v1/chat/completions",
-    data=json.dumps({"model": "formai-coder", "max_tokens": 20,
+    data=json.dumps({"model": "formai-coder", "max_tokens": 300,
                      "messages": [{"role": "user", "content": "Svara bara med ordet hej."}]}).encode(),
     headers={"Authorization": "Bearer " + os.environ["NYCKEL"], "Content-Type": "application/json"})
 d = json.load(urllib.request.urlopen(req, timeout=300))
-print("SVAR:" + (d["choices"][0]["message"].get("content") or "").strip()[:40])
+m = d["choices"][0]["message"]
+# Resonerande modeller (qwen3) kan lägga hela svaret i resonemanget – det räknas som svar.
+text = (m.get("content") or m.get("reasoning_content") or "").strip()
+print("SVAR:" + " ".join(text.split())[:40] if text else "TOMT: modellen gav inget svar")
 PY
 )
 if grep -q '^SVAR:' <<<"$SVAR"; then ok "lokala modellen svarar via gatewayen (${SVAR#SVAR:})"; else nej "lokala modellen svarar inte: $(tail -1 <<<"$SVAR")"; fi
@@ -71,11 +87,21 @@ fi
 if [ $BYGG = 1 ]; then
   echo "4. Ett riktigt app-bygge (generera, bygga, servera)"
   docker compose cp scripts/e2e_suite.py app-sandbox:/tmp/e2e_suite.py >/dev/null
-  if docker compose exec -T -w /app -e PYTHONPATH=/app -e AK="$(hamta APP_SANDBOX_MASTER_KEY)" app-sandbox python /tmp/e2e_suite.py; then
+  # Sviten avslutas med 0 även när enskilda prov fallerar – sammanfattningsraden avgör.
+  UT=$(mktemp)
+  docker compose exec -T -w /app -e PYTHONPATH=/app -e AK="$(hamta APP_SANDBOX_MASTER_KEY)" app-sandbox python /tmp/e2e_suite.py | tee "$UT"
+  if grep -qE '^=== SAMMANFATTNING: .* FAIL 0 ===' "$UT"; then
     ok "bygget gick hela vägen"
+  elif grep -q 'utan-gpu' <<<"$(hamta COMPOSE_FILE)" && grep -q '^PASS  KS generering' "$UT"; then
+    # Provläget på CPU: små modeller (t.ex. qwen3:4b, qwen2.5-coder:7b) skriver sällan kod som
+    # går att bygga (provinstallationen 2026-12-04). Kedjan är ändå visad: bygget når modellen
+    # och får filer tillbaka. Riktiga byggen kräver GPU-modellen (eller en molnmodell för öppen klass).
+    printf '  \033[33mOBS\033[0m  provläget utan GPU: genereringen fungerar, men den lilla modellen skriver inte\n'
+    printf '       byggbar kod. Appbyggen kräver GPU-läget (se INSTALLATION.md). Räknas inte som fel.\n'
   else
-    nej "bygget föll – se utskriften ovan"
+    nej "bygget föll – se FAIL-raderna ovan"
   fi
+  rm -f "$UT"
 fi
 
 echo

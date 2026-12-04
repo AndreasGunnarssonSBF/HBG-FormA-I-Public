@@ -17,7 +17,9 @@ Gör stegen i ordning. `install.sh` gör det tekniska; det som kräver beslut st
 
 Utan GPU startar FormA(I) i **provläge**: en liten modell på CPU. Det räcker för att prova och
 för att visa, inte för drift – personuppgifter och intern information får bara gå till den
-lokala modellen, så den måste orka.
+lokala modellen, så den måste orka. I provläget fungerar inloggningen, chatten och hela
+byggkedjan, men den lilla modellen skriver sällan appkod som går att bygga (prövat med
+`qwen3:4b` och `qwen2.5-coder:7b`), och ett bygge tar 5–20 minuter. Appbyggen kräver GPU-läget.
 
 **Nätverk:**
 - In: 80 och 443 (eller ingenting, om en tunnel som Cloudflare Tunnel ansluter utifrån).

@@ -10,3 +10,7 @@
 services:
   ollama:
     deploy: !reset {}
+  # På CPU tar det minuter innan modellen skickar första token (byggprompten läses in först).
+  app-sandbox:
+    environment:
+      FORMAI_MAX_STALL_SECS: "1200"

@@ -134,7 +134,7 @@ services:
     # Kodgenomgången 2026-11-21 (F-DRI-02): kom inte upp själv efter omstart av värden.
     restart: unless-stopped
     logging: *loggning
-    image: ghcr.io/berriai/litellm:main-stable@sha256:ef798594ca3db8d81bad2e1439f536f49b71fe095ee9f20416f5e149b4e22035
+    image: ghcr.io/berriai/litellm:main-stable@sha256:2a7674629d3fe9307c7906a2d72488de6a875e27228fbe0332756753ec4d24b2
     command: ["--config", "/app/config.yaml", "--port", "4000"]
     # Hälsokontroll (#214): /health/liveliness kräver ingen nyckel och anropar ingen modell.
     # Lång start_period: LiteLLM migrerar databasen vid start. Traefik routar inte hit förrän

@@ -304,6 +304,17 @@ except urllib.error.HTTPError as e:
         raise SystemExit(f"LiteLLM svarade {e.code}: {text[:300]}")
 PY
 
+# Första starten hämtar modeller (embeddings ~2 GB från Hugging Face, whisper). Under tiden
+# rapporterar tjänsterna "starting" eller "unhealthy" – vänta tills hälsokontrollerna är gröna
+# (högst 30 min) i stället för att kontrollen ska fela på en tjänst som bara laddar ner.
+printf 'väntar på att alla tjänster blir friska (första gången hämtas modeller)'
+for _ in $(seq 1 180); do
+  VANTAR=$(docker compose ps --format '{{.Service}} {{.Health}}' 2>/dev/null | awk '$2=="starting"||$2=="unhealthy"{print $1}' | tr '\n' ' ')
+  [ -z "$VANTAR" ] && { echo " – alla friska"; break; }
+  printf '.'; sleep 10
+done
+[ -n "$VANTAR" ] && echo " – fortfarande inte friska efter 30 min: $VANTAR"
+
 rubrik "6. Kontroll"
 ./verifiera.sh || stopp "kontrollen hittade fel – se ovan. Släpp inte in användare förrän den är grön."
 

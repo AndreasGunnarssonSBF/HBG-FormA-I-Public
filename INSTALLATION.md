@@ -21,6 +21,11 @@ lokala modellen, så den måste orka. I provläget fungerar inloggningen, chatte
 byggkedjan, men den lilla modellen skriver sällan appkod som går att bygga (prövat med
 `qwen3:4b` och `qwen2.5-coder:7b`), och ett bygge tar 5–20 minuter. Appbyggen kräver GPU-läget.
 
+Ett mindre GPU-kort fungerar men går långsammare: med 12 GB VRAM (RTX 3060) lägger ollama drygt
+hälften av standardmodellen på CPU (`docker compose exec ollama ollama ps` visar fördelningen).
+Appbyggena går ändå hela vägen (provat från grunden 2026-12-04), men en app tar omkring tio
+minuter att generera och bygga. För drift med flera samtidiga användare: 24 GB eller mer.
+
 **Nätverk:**
 - In: 80 och 443 (eller ingenting, om en tunnel som Cloudflare Tunnel ansluter utifrån).
 - Ut: Docker-registren, Ollamas modellregister (vid installation), npm-registret (byggena går ut

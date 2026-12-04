@@ -3,6 +3,22 @@
 Varje version som publiceras här får en post: vad som är nytt, vad som ändrats, vad den som
 uppdaterar måste göra. Säkerhetsrättningar märks **Säkerhet**.
 
+## 1.0.2 – provinstallation i GPU-läget
+
+Hela paketet installerat från grunden i GPU-läget (NVIDIA RTX 3060, 12 GB, standardmodellen
+`qwen3.8:27b`) och kontrollerat med `verifiera.sh --bygg`: appbyggena i båda spåren går hela vägen.
+
+- `install.sh` väntar (högst 30 min) på att alla tjänster blir friska innan kontrollen körs.
+  Första starten hämtar modeller – embeddings ensam ~2 GB – och kontrollen felade tidigare på
+  en tjänst som bara laddade ner.
+- E2E-sviten (`scripts/e2e_suite.py`, körs av `verifiera.sh --bygg`) skickade identiteten i
+  Cloudflare Access-huvudet, som plattformen inte läser längre, och appens data-, fil- och
+  AI-anrop helt utan identitet. Den använder nu samma huvud som inloggningen sätter, och
+  kontrollerar i stället att Cloudflare-huvudet ensamt **inte** ger någon identitet.
+- `INSTALLATION.md`: vad ett kort med mindre än 24 GB VRAM räcker till.
+
+Inget att göra vid uppdatering utöver det vanliga.
+
 ## 1.0.1 – rättningar efter en provinstallation från grunden
 
 Hela paketet installerat med `install.sh` på en ren Docker-värd utan GPU (provläget på CPU,

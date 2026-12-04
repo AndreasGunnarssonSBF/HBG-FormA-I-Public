@@ -6,7 +6,8 @@ byggs och att dess runtime fungerar. Täcker:
   · generering + bygge av en "kitchen sink"-app (./data + ./files + ./me)
   · ./data CRUD, inklusive att en TOM collection ger 200 och inte ett fel
   · ./files upload/download — kontrollerar att filen är BYTE-PERFEKT tillbaka
-  · ./me via BÅDA identitetshuvudena (X-Auth-Request-Email och Cf-Access-…)
+  · ./me via X-Auth-Request-Email, och att Cf-Access-huvudet ensamt INTE ger någon identitet
+    (F-SAK-01, 2026-11-21: Cloudflare Access används inte, så huvudet kan bara komma från klienten)
   · ./ai/chat svarar
   · delning: ägare begär → admin godkänner → B släpps in → ägare återkallar,
     och att en icke-ägare inte kan dela, och att en utomstående nekas
@@ -52,6 +53,10 @@ def build(pid, fdict, ol, owner=OWNER):
         s=httpx.get(f'{BASE}/apps/{pid}/build/status',headers=ADM,timeout=30).json()
         if s.get('status') in ('done','error'): return s.get('status'), (s.get('errors') or s.get('error'))
     return 'timeout', None
+def H(email=OWNER, **extra):
+    """Identitet som Traefik ger den inloggade (X-Auth-Request-Email). Sviten anropar app-sandbox
+    direkt på localhost, alltså bakom strip-identity – där är huvudet det som SSO har satt."""
+    return {'X-Auth-Request-Email':email, **extra}
 def J(r):
     try: return r.json()
     except: return {}
@@ -65,36 +70,36 @@ if files:
 
 print('### RUNTIME ./data CRUD', flush=True)
 try:
-    r=httpx.post(f'{BASE}/app/{KS}/data/notes',headers={'Content-Type':'application/json'},json={'title':'T1','text':'hej'},timeout=20); rid=J(r).get('id')
+    r=httpx.post(f'{BASE}/app/{KS}/data/notes',headers=H(**{'Content-Type':'application/json'}),json={'title':'T1','text':'hej'},timeout=20); rid=J(r).get('id')
     check('data POST',(r.status_code==200 and rid),f'{r.status_code} id={rid}')
-    r=httpx.get(f'{BASE}/app/{KS}/data/notes',timeout=20); recs=J(r).get('records')
+    r=httpx.get(f'{BASE}/app/{KS}/data/notes',headers=H(),timeout=20); recs=J(r).get('records')
     check('data GET list',(r.status_code==200 and isinstance(recs,list) and len(recs)>=1),f'{r.status_code} n={len(recs) if isinstance(recs,list) else None}')
-    r=httpx.get(f'{BASE}/app/{KS}/data/tomt',timeout=20); check('data tom collection ger 200 (ej fel)', r.status_code==200, f'{r.status_code}')
+    r=httpx.get(f'{BASE}/app/{KS}/data/tomt',headers=H(),timeout=20); check('data tom collection ger 200 (ej fel)', r.status_code==200, f'{r.status_code}')
     if rid:
-        r=httpx.put(f'{BASE}/app/{KS}/data/notes/{rid}',headers={'Content-Type':'application/json'},json={'title':'T1b','text':'x'},timeout=20); check('data PUT',r.status_code==200,f'{r.status_code}')
-        r=httpx.get(f'{BASE}/app/{KS}/data/notes/{rid}',timeout=20); check('data PUT persisterad', J(r).get('data',{}).get('title')=='T1b', f"{J(r).get('data',{}).get('title')}")
-        r=httpx.delete(f'{BASE}/app/{KS}/data/notes/{rid}',timeout=20); check('data DELETE', r.status_code in (200,204), f'{r.status_code}')
+        r=httpx.put(f'{BASE}/app/{KS}/data/notes/{rid}',headers=H(**{'Content-Type':'application/json'}),json={'title':'T1b','text':'x'},timeout=20); check('data PUT',r.status_code==200,f'{r.status_code}')
+        r=httpx.get(f'{BASE}/app/{KS}/data/notes/{rid}',headers=H(),timeout=20); check('data PUT persisterad', J(r).get('data',{}).get('title')=='T1b', f"{J(r).get('data',{}).get('title')}")
+        r=httpx.delete(f'{BASE}/app/{KS}/data/notes/{rid}',headers=H(),timeout=20); check('data DELETE', r.status_code in (200,204), f'{r.status_code}')
 except Exception as e: check('data CRUD (exception)', False, str(e))
 
 print('### RUNTIME ./files', flush=True)
 try:
     blob=os.urandom(2048)
-    r=httpx.post(f'{BASE}/app/{KS}/files',headers={'X-Filename':'t.bin','Content-Type':'application/octet-stream'},content=blob,timeout=20); fid=J(r).get('id')
+    r=httpx.post(f'{BASE}/app/{KS}/files',headers=H(**{'X-Filename':'t.bin','Content-Type':'application/octet-stream'}),content=blob,timeout=20); fid=J(r).get('id')
     check('files upload',(r.status_code==200 and fid),f'{r.status_code} id={fid}')
     if fid:
-        r=httpx.get(f'{BASE}/app/{KS}/files/{fid}',timeout=20); check('files download byte-perfekt',(r.status_code==200 and r.content==blob),f'{r.status_code} len={len(r.content)}')
-        r=httpx.delete(f'{BASE}/app/{KS}/files/{fid}',timeout=20); check('files delete',r.status_code in (200,204),f'{r.status_code}')
+        r=httpx.get(f'{BASE}/app/{KS}/files/{fid}',headers=H(),timeout=20); check('files download byte-perfekt',(r.status_code==200 and r.content==blob),f'{r.status_code} len={len(r.content)}')
+        r=httpx.delete(f'{BASE}/app/{KS}/files/{fid}',headers=H(),timeout=20); check('files delete',r.status_code in (200,204),f'{r.status_code}')
 except Exception as e: check('files (exception)', False, str(e))
 
-print('### RUNTIME ./me (båda headrar)', flush=True)
+print('### RUNTIME ./me', flush=True)
 try:
     r=httpx.get(f'{BASE}/app/{KS}/me',headers={'X-Auth-Request-Email':OWNER},timeout=20); check('me via X-Auth', J(r).get('email')==OWNER, f"{r.status_code} {J(r)}")
-    r=httpx.get(f'{BASE}/app/{KS}/me',headers={'Cf-Access-Authenticated-User-Email':OWNER},timeout=20); check('me via Cf-Access', J(r).get('email')==OWNER, f'{r.status_code}')
+    r=httpx.get(f'{BASE}/app/{KS}/me',headers={'Cf-Access-Authenticated-User-Email':OWNER},timeout=20); check('Cf-Access ensamt ger ingen identitet', J(r).get('email')!=OWNER, f'{r.status_code} {J(r).get("email")}')
 except Exception as e: check('me (exception)', False, str(e))
 
 print('### RUNTIME ./ai/chat', flush=True)
 try:
-    r=httpx.post(f'{BASE}/app/{KS}/ai/chat',headers={'Content-Type':'application/json'},json={'messages':[{'role':'user','content':'Svara kort: hej'}]},timeout=120)
+    r=httpx.post(f'{BASE}/app/{KS}/ai/chat',headers=H(**{'Content-Type':'application/json'}),json={'messages':[{'role':'user','content':'Svara kort: hej'}]},timeout=120)
     j=J(r); content=(j.get('choices',[{}])[0].get('message',{}).get('content') if isinstance(j.get('choices'),list) else j.get('reply') or str(j))
     check('ai/chat svarar 200 + innehåll',(r.status_code==200 and content and len(str(content))>0),f'{r.status_code} {str(content)[:60]}')
 except Exception as e: check('ai/chat (exception)', False, str(e))
@@ -105,17 +110,17 @@ for em in (USERB,USERC):
     try: reg.revoke_share(KS,em)
     except: pass
 def gate(email):
-    return httpx.get(f'{BASE}/access/gate',headers={'Cf-Access-Authenticated-User-Email':email,'X-Forwarded-Uri':f'/app/{KS}/'},timeout=15).status_code
+    return httpx.get(f'{BASE}/access/gate',headers=H(email, **{'X-Forwarded-Uri':f'/app/{KS}/'}),timeout=15).status_code
 try:
-    r=httpx.post(f'{BASE}/app/{KS}/share',headers={'Cf-Access-Authenticated-User-Email':OWNER,'Content-Type':'application/json'},json={'email':USERB},timeout=15); check('ägare begär delning',r.status_code==200,f'{r.status_code}'); sid=J(r).get('share',{}).get('id')
-    r=httpx.post(f'{BASE}/app/{KS}/share',headers={'Cf-Access-Authenticated-User-Email':USERC,'Content-Type':'application/json'},json={'email':'z@kommun.example'},timeout=15); check('icke-ägare nekas dela (403)',r.status_code==403,f'{r.status_code}')
+    r=httpx.post(f'{BASE}/app/{KS}/share',headers=H(**{'Content-Type':'application/json'}),json={'email':USERB},timeout=15); check('ägare begär delning',r.status_code==200,f'{r.status_code}'); sid=J(r).get('share',{}).get('id')
+    r=httpx.post(f'{BASE}/app/{KS}/share',headers=H(USERC, **{'Content-Type':'application/json'}),json={'email':'z@kommun.example'},timeout=15); check('icke-ägare nekas dela (403)',r.status_code==403,f'{r.status_code}')
     check('B nekas FÖRE godkännande (403)', gate(USERB)==403, f'gate={gate(USERB)}')
     if sid:
         r=httpx.post(f'{BASE}/shares/{sid}/approve',headers=ADM,timeout=15); check('admin godkänner',r.status_code==200,f'{r.status_code}')
     check('B får åtkomst EFTER godkännande (204)', gate(USERB)==204, f'gate={gate(USERB)}')
     check('ägare har åtkomst (204)', gate(OWNER)==204, f'gate={gate(OWNER)}')
     check('utomstående C nekas (403)', gate(USERC)==403, f'gate={gate(USERC)}')
-    r=httpx.delete(f'{BASE}/app/{KS}/share?email={USERB}',headers={'Cf-Access-Authenticated-User-Email':OWNER},timeout=15); check('ägare återkallar',r.status_code==200,f'{r.status_code}')
+    r=httpx.delete(f'{BASE}/app/{KS}/share?email={USERB}',headers=H(),timeout=15); check('ägare återkallar',r.status_code==200,f'{r.status_code}')
     check('B nekas efter återkallande (403)', gate(USERB)==403, f'gate={gate(USERB)}')
 except Exception as e: check('delning (exception)', False, str(e))
 

@@ -5,13 +5,13 @@
   "description": "Buildboxens verktygskedja (vite, plugin-react, esbuild, playwright, axe-core). Låst via package-lock.json och npm ci.",
   "dependencies": {
     "@vitejs/plugin-react": "4.7.0",
-    "axe-core": "4.10.3",
-    "esbuild": "0.25.12",
+    "axe-core": "4.14.1",
+    "esbuild": "0.28.2",
     "playwright": "1.65.1",
     "vite": "6.4.6"
   },
   "overrides": {
-    "esbuild": "0.25.12",
+    "esbuild": "0.28.2",
     "source-map-js": "1.2.4"
   }
 }

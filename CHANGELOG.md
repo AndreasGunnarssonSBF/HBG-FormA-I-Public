@@ -3,6 +3,32 @@
 Varje version som publiceras här får en post: vad som är nytt, vad som ändrats, vad den som
 uppdaterar måste göra. Säkerhetsrättningar märks **Säkerhet**.
 
+## 1.0.3 – nyheter från kodbasen
+
+- **Inga åtaganden:** koden delas i befintligt skick under EUPL-1.2, utan support, utan garanti
+  för underhåll eller uppdateringar och utan ansvar för driften hos er (artikel 7–8 i EUPL). Se
+  avsnittet i `README.md`. `SECURITY.md` lovar inte längre någon svarstid.
+- **Säkerhet:** två sårbara npm-beroenden i `forma-ui` är uppgraderade, båda via exceljs:
+  `unzipper` 0.10.14 → 0.12.4 (hög, GHSA-2756-j7rr-9464, Zip Slip) och `glob` 7.2.3 → 14.0.9
+  (medel, GHSA-c6wh-w8c3-cv3g, absolut ignore-mönster förbigås). De sitter som overrides i
+  `forma-ui/package.json`. Gränssnittet körde aldrig koden i webbläsaren, eftersom exceljs
+  färdiga webbläsarbygge används, men låsfilen gjorde att de installerades. `npm audit` ger 0.
+- **Säkerhet:** importerad kod klassas efter källkodens personfält. "Lägg in den som den är"
+  kunde tidigare ge en öppen app trots e-postfält till handläggare. Nu läser app-sandbox
+  personfälten ur koden, och policy ger dem minst klassen personuppgift.
+- Mina appar: ägaren eller en admin kan byta namn på en app. Ett nytt bygge skriver inte över
+  namnet.
+- Ny exakt mall, Planner-förberedaren: gör om ett Excel-ark till en importfil för Planner
+  (klass personuppgift). Exakta mallar får nu ha en annan klass än öppen och startar då i rätt spår.
+- Gränssnittet säger "Logga in igen" när inloggningen har gått ut, i stället för "Kunde inte nå
+  servern".
+- `scripts/deploy.sh` driftsätter med compose-filerna i rätt ordning och kontrollerar Traefik-
+  etiketterna efter `up`. Felfixaren driftsätter genom det.
+- Ollama 0.40.17 → 0.40.21 (krävs för nyare modeller).
+
+Inget att göra vid uppdatering utöver det vanliga (`git pull`, `./install.sh`, `./verifiera.sh
+--bygg`, se `DRIFT.md`). Ollama-imagen hämtas på nytt.
+
 ## 1.0.2 – provinstallation i GPU-läget
 
 Hela paketet installerat från grunden i GPU-läget (NVIDIA RTX 3060, 12 GB, standardmodellen

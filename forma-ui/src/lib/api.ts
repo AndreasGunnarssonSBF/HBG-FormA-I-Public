@@ -8,6 +8,7 @@
 import { reportError } from './obs';
 import type { EtikettUt } from './attachments';
 import * as ADR from './adresser';
+import { natfel } from './inloggning';
 
 export interface GenEvent {
   // 'queue' skickas bara medan man väntar på organisationens egen modell (som bygger en app i
@@ -68,7 +69,7 @@ export async function improvePrompt(
     if (!res.ok || !d.ok) return { ok: false, reason: d.reason || `Servern svarade ${res.status}.` };
     return { ok: true, improved: d.improved };
   } catch {
-    return { ok: false, reason: 'Kunde inte nå servern.' };
+    return { ok: false, reason: natfel() };
   }
 }
 
@@ -108,7 +109,9 @@ export async function startBuild(
   files: BuildFile[],
   meta: { title?: string; owner_email?: string; description?: string; summary?: string; openLane?: boolean; note?: string;
           /** Versionen arbetsytan utgick från. undefined = skicka inte (ny app); null = inga versioner fanns. */
-          basVersion?: number | null } = {},
+          basVersion?: number | null;
+          /** Importera kod: servern läser källkodens personfält in i klassningen (LOGG #227). */
+          importerad?: boolean } = {},
 ): Promise<{ ok: boolean; error?: string; gammalBas?: boolean }> {
   try {
     const res = await fetch(`${API_BASE}/apps/${encodeURIComponent(projectId)}/build`, {
@@ -125,6 +128,7 @@ export async function startBuild(
         files,
         // En gammal flik får inte skriva över en nyare version (servern svarar 409).
         ...(meta.basVersion !== undefined ? { bas_version: meta.basVersion } : {}),
+        ...(meta.importerad ? { importerad: true } : {}),
       }),
     });
     if (res.status === 409) {
@@ -139,7 +143,7 @@ export async function startBuild(
     return { ok: true };
   } catch (e) {
     reportError('build.fetch', e, { app_id: projectId });
-    return { ok: false, error: 'Kunde inte nå servern.' };
+    return { ok: false, error: natfel() };
   }
 }
 
@@ -151,7 +155,7 @@ export async function getBuildStatus(projectId: string): Promise<BuildStatus> {
     return (await res.json()) as BuildStatus;
   } catch (e) {
     reportError('build.status', e, { app_id: projectId });
-    return { status: 'error', error: 'Kunde inte nå servern.' };
+    return { status: 'error', error: natfel() };
   }
 }
 
@@ -413,7 +417,7 @@ export async function slangUtkast(projectId: string): Promise<{ ok: boolean; err
     return { ok: true };
   } catch (e) {
     reportError('utkast.slang', e, { app_id: projectId });
-    return { ok: false, error: 'Kunde inte nå servern.' };
+    return { ok: false, error: natfel() };
   }
 }
 
@@ -429,7 +433,7 @@ export async function publiceraUtkast(projectId: string): Promise<{ ok: boolean;
     return { ok: true, url: (d as any).url };
   } catch (e) {
     reportError('utkast.publicera', e, { app_id: projectId });
-    return { ok: false, error: 'Kunde inte nå servern.' };
+    return { ok: false, error: natfel() };
   }
 }
 
@@ -465,7 +469,7 @@ export async function sparaVersion(
     return { ok: true };
   } catch (e) {
     reportError('versions.spara', e, { app_id: projectId });
-    return { ok: false, error: 'Kunde inte nå servern.' };
+    return { ok: false, error: natfel() };
   }
 }
 
@@ -486,7 +490,7 @@ export async function revertToVersion(
     return { ok: true };
   } catch (e) {
     reportError('versions.revert', e, { app_id: projectId });
-    return { ok: false, error: 'Kunde inte nå servern.' };
+    return { ok: false, error: natfel() };
   }
 }
 
@@ -642,6 +646,42 @@ export async function setAppStatus(projectId: string, action: 'archive' | 'resum
   return res.ok;
 }
 
+// Namnet som står i registret just nu (GET /apps/{id}). null om appen inte är registrerad
+// än (första bygget) eller om svaret uteblir – då gäller Bygg-flikens eget namn.
+export async function hamtaRegistretsNamn(projectId: string): Promise<string | null> {
+  try {
+    const res = await fetch(`${API_BASE}/apps/${encodeURIComponent(projectId)}`, { headers: authHeaders() });
+    if (!res.ok) return null;
+    const d = (await res.json().catch(() => ({}))) as { title?: string | null };
+    return typeof d.title === 'string' ? d.title : null;
+  } catch {
+    return null;
+  }
+}
+
+// Byt namn på appen (namnet i Mina appar). Bara ägaren eller en admin – servern svarar 403
+// annars. Ändrar bara namnet: inte appens kod, ägare, nivå eller delningar. Se lib/appnamn.ts.
+export async function bytAppnamn(
+  projectId: string,
+  title: string,
+): Promise<{ ok: boolean; app?: AppItem; error?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/apps/${encodeURIComponent(projectId)}/title`, {
+      method: 'PUT',
+      headers: authHeaders(),
+      body: JSON.stringify({ title }),
+    });
+    const d = (await res.json().catch(() => ({}))) as { app?: AppItem; detail?: unknown };
+    if (!res.ok) {
+      if (res.status === 403) return { ok: false, error: 'Bara appens ägare eller en admin kan byta namn på den.' };
+      return { ok: false, error: typeof d.detail === 'string' ? d.detail : `Servern svarade ${res.status}.` };
+    }
+    return { ok: true, app: d.app };
+  } catch {
+    return { ok: false, error: natfel() };
+  }
+}
+
 // ---- B5.5 / AB.5: dela en egen app -----------------------------------------
 // POST /app/{id}/share {email}. app-sandbox kräver att anroparen är ägaren (via
 // X-Auth-Request-Email, satt serverside av nginx) ELLER admin. Delningen blir aktiv
@@ -670,7 +710,7 @@ export async function overlatApp(
     }
     return { ok: true, info: d.info || 'Appen är överlåten.' };
   } catch {
-    return { ok: false, error: 'Kunde inte nå servern.' };
+    return { ok: false, error: natfel() };
   }
 }
 
@@ -690,7 +730,7 @@ export async function shareApp(
     }
     return { ok: true, info: d.info || 'Delning begärd. Väntar på admin-godkännande.' };
   } catch {
-    return { ok: false, error: 'Kunde inte nå servern.' };
+    return { ok: false, error: natfel() };
   }
 }
 
@@ -815,7 +855,7 @@ export async function updateEgress(
     if (!res.ok) return { ok: false, error: d.detail || `Servern svarade ${res.status}.` };
     return { ok: true, config: d.config };
   } catch {
-    return { ok: false, error: 'Kunde inte nå servern.' };
+    return { ok: false, error: natfel() };
   }
 }
 
@@ -837,7 +877,7 @@ export async function requestPublish(
     if (!res.ok) return { ok: false, error: d.detail || d.error || `Servern svarade ${res.status}.` };
     return { ok: d.ok !== false, error: d.error, info: d.info };
   } catch {
-    return { ok: false, error: 'Kunde inte nå servern.' };
+    return { ok: false, error: natfel() };
   }
 }
 
@@ -851,7 +891,7 @@ export async function sankAtkomst(projectId: string, niva: 'organisationen' | 'i
     if (!res.ok) return { ok: false, error: d.detail || d.error || `Servern svarade ${res.status}.` };
     return { ok: d.ok !== false, error: d.error };
   } catch {
-    return { ok: false, error: 'Kunde inte nå servern.' };
+    return { ok: false, error: natfel() };
   }
 }
 
@@ -866,7 +906,7 @@ export async function decidePublish(
     if (!res.ok) return { ok: false, error: d.detail || d.error || `Servern svarade ${res.status}.` };
     return { ok: d.ok !== false, publik: d.publik, error: d.error };
   } catch {
-    return { ok: false, error: 'Kunde inte nå servern.' };
+    return { ok: false, error: natfel() };
   }
 }
 
@@ -921,7 +961,7 @@ export async function godkannKod(projectId: string, motivering: string): Promise
     const d = (await res.json().catch(() => ({}))) as { detail?: string };
     return res.ok ? { ok: true } : { ok: false, error: d.detail || `Servern svarade ${res.status}.` };
   } catch {
-    return { ok: false, error: 'Kunde inte nå servern.' };
+    return { ok: false, error: natfel() };
   }
 }
 
@@ -1023,7 +1063,7 @@ export async function skapaBild(prompt: string, size = '1024x1024'): Promise<Bil
     });
   } catch (e) {
     reportError('bild.fetch', e);
-    return { ok: false, bilder: [], reason: 'Kunde inte nå servern.' };
+    return { ok: false, bilder: [], reason: natfel() };
   }
   if (!(res.headers.get('content-type') || '').includes('application/json')) {
     return { ok: false, bilder: [], reason: 'Bildtjänsten svarade inte som väntat.' };
@@ -1084,7 +1124,7 @@ export async function chattBekrafta(id: string, bekrafta: boolean): Promise<{ ok
     if (!res.ok) return { ok: false, text: (j && typeof j.detail === 'string') ? j.detail : `Servern svarade ${res.status}.` };
     return { ok: true, text: j?.text ?? 'Klart.' };
   } catch {
-    return { ok: false, text: 'Kunde inte nå servern.' };
+    return { ok: false, text: natfel() };
   }
 }
 
@@ -1106,7 +1146,7 @@ export async function chattStream(
     });
   } catch (e) {
     if (!opts.signal?.aborted) reportError('chatt.fetch', e);
-    onEvent({ type: 'error', reason: 'Kunde inte nå servern.' });
+    onEvent({ type: 'error', reason: natfel() });
     return;
   }
   if (!res.ok || !res.body) {
@@ -1204,7 +1244,7 @@ export async function generateStream(
     });
   } catch (e) {
     if (!opts.signal?.aborted) reportError('generate.fetch', e, { app_id: opts.projectId });
-    onEvent({ type: 'error', message: 'Kunde inte nå servern.' });
+    onEvent({ type: 'error', message: natfel() });
     return;
   }
   if (!res.ok || !res.body) {
@@ -1308,7 +1348,7 @@ export async function sparaN8nNyckel(nyckel: string): Promise<{ ok: boolean; fel
     return { ok: true };
   } catch (e) {
     reportError('sparaN8nNyckel', e);
-    return { ok: false, fel: 'Kunde inte nå servern.' };
+    return { ok: false, fel: natfel() };
   }
 }
 
@@ -1393,7 +1433,7 @@ export async function byggFlode(prompt: string, begaranId?: string): Promise<Byg
     return { ok: true, ...data };
   } catch (e) {
     reportError('byggFlode', e);
-    return { ok: false, fel: 'Kunde inte nå servern.' };
+    return { ok: false, fel: natfel() };
   }
 }
 
@@ -1475,7 +1515,7 @@ export async function lamnaInTest(svar: Record<string, string>): Promise<{ ok: t
     const text = typeof detail === 'string' ? detail : (detail as { meddelande?: string })?.meddelande;
     return { ok: false, error: text || `Servern svarade ${res.status}.` };
   } catch {
-    return { ok: false, error: 'Kunde inte nå servern.' };
+    return { ok: false, error: natfel() };
   }
 }
 
@@ -1497,7 +1537,7 @@ export async function godkannForbindelse(version: string): Promise<{ ok: boolean
     const d = (await res.json().catch(() => ({}))) as { detail?: string };
     return { ok: false, error: d.detail || `Servern svarade ${res.status}.` };
   } catch {
-    return { ok: false, error: 'Kunde inte nå servern.' };
+    return { ok: false, error: natfel() };
   }
 }
 
@@ -1531,7 +1571,7 @@ export async function diktera(ljud: Blob): Promise<{ ok: true; text: string } | 
     const d = (await res.json().catch(() => ({}))) as { text?: string; detail?: string };
     return res.ok ? { ok: true, text: d.text || '' } : { ok: false, error: d.detail || `Servern svarade ${res.status}.` };
   } catch {
-    return { ok: false, error: 'Kunde inte nå servern.' };
+    return { ok: false, error: natfel() };
   }
 }
 
@@ -1556,7 +1596,7 @@ async function hamtaJson<T>(url: string): Promise<{ ok: true; data: T } | { ok: 
     }
     return { ok: true, data: (await res.json()) as T };
   } catch {
-    return { ok: false, error: 'Kunde inte nå servern.' };
+    return { ok: false, error: natfel() };
   }
 }
 
@@ -1599,7 +1639,7 @@ async function behorighetAnrop<T>(url: string, method: string, body?: unknown): 
     }
     return { ok: true, data: d };
   } catch {
-    return { ok: false, error: 'Kunde inte nå servern.' };
+    return { ok: false, error: natfel() };
   }
 }
 
@@ -1646,7 +1686,7 @@ export async function hamtaGithub(adress: string): Promise<Svar<GithubZip>> {
       undermapp: res.headers.get('X-Forma-Undermapp') || '',
     } };
   } catch {
-    return { ok: false, error: 'Kunde inte nå servern.' };
+    return { ok: false, error: natfel() };
   }
 }
 

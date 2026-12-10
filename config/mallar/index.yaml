@@ -3,7 +3,8 @@
 #  Varje mall har en förifylld project.md med rätt dataklass (F-11).
 #  Fält: namn, beskrivning, kategori, ikon (lucide-namn), dataklass, startprompt.
 #  exakt: true = skelettet ÄR den färdiga appen. Byggläget bygger det direkt, utan att
-#  AI:n skriver om det, så länge startprompten är orörd (samma app varje gång – för demo).
+#  AI:n skriver om det, så länge startprompten är orörd (samma app varje gång). Bara en
+#  exakt mall klassad öppen startar i öppna lanen; övriga byggs i säker lane.
 # =============================================================================
 
 mallar:
@@ -375,3 +376,14 @@ mallar:
     startprompt: "Bygg ett verktyg som skapar en QR-kod från en länk eller text och låter användaren ladda ner den som bild för utskrift."
     project_md: qr-generator/project.md
 
+  - id: planner-forberedare
+    namn: "Planner-förberedaren"
+    beskrivning: "Gör om ett Excel-ark till en importfil för Planner: ett kort per rad, skapade via Power Automate."
+    nar: "Välj den här när du har en lista i Excel som ska bli kort i Planner och inte vill skapa dem ett och ett. Den byggs färdig direkt."
+    kategori: "Tvärfunktionell"
+    ikon: "ClipboardList"
+    dataklass: personuppgift
+    startprompt: "Bygg Planner-förberedaren: ett verktyg som läser in ett Excel-ark med kollegors namn och e-postadresser, låter mig koppla kolumnerna till titel, beskrivning, datum, ansvarig och bucket, visar korten för granskning och exporterar en Excel-tabell som ett Power Automate-flöde kan skapa Planner-kort från."
+    project_md: planner-forberedare/project.md
+    scaffold: planner-forberedare/scaffold
+    exakt: true

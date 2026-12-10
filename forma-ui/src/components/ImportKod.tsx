@@ -235,6 +235,10 @@ export default function ImportKod({ onKlar, onBack, onFlyttaIn }: Props) {
       // Klassningen behöver veta vad appen ÄR. Inklistrad kod har ingen prompt att
       // gå på, så titeln blir underlaget — och den är användarens egna ord.
       description: titel,
+      // Titeln säger inget om datan (LOGG #227: Planner-förberedaren blev öppen fast den
+      // tar e-post till handläggare). Servern läser därför källkodens personfält, som bara
+      // kan höja klassen. Inget extra steg för den som importerar.
+      importerad: true,
       openLane,
     });
     if (!r.ok) {

@@ -446,6 +446,13 @@ class ClassifyAppReq(BaseModel):
     description: str = ""
     summary: str = ""        # bolts bygg-summary el. server-genererad → '## Översikt'
     requested_class: str | None = None   # Skapa öppen lane: hedras bara om inga PII-signaler
+    # Importerad kod: personfälten som app-sandbox hittade i källkoden (kallsignaler.py).
+    kallkod_falt: list[str] = []
+
+
+# Fälten app-sandbox får rapportera (kallsignaler.KATEGORIER). Allt annat ignoreras, så
+# fältet kan inte användas för att skriva in fri text i rationalen.
+KALLKOD_FALT = ("personnummer", "namn", "e-post", "telefon", "hemadress", "födelsedatum")
 
 
 @router.post("/classification/classify-app")
@@ -473,6 +480,22 @@ async def classify_app(body: ClassifyAppReq) -> dict:
     elif content and classification.ar_testdata_app(content):
         desc = f"{desc}. {classification.TESTDATA_MENING}"
     r = classification.auto_classify(desc, body.requested_class)
+    # KÄLLKODSGOLV (LOGG #227): en importerad app har ingen prompt, bara ett namn. Har koden
+    # fält för personuppgifter (namn, e-post, personnummer …) hanterar appen personuppgifter,
+    # vad namnet än säger. Golvet hänger inte på signalorden i klassning.yaml: en DS-Admin som
+    # tar bort "namn" ur listan ska inte kunna öppna en app med ett namnfält.
+    falt = [f for f in dict.fromkeys(body.kallkod_falt or []) if f in KALLKOD_FALT]
+    if falt:
+        r.signals = {**r.signals, "kallkod": falt}
+        hojd = classification.strangast(r.klass, classification.DataClass.PERSONAL)
+        if hojd and hojd != r.klass:
+            r.rationale += (f" Den importerade källkoden har fält för {', '.join(falt)}, och appen "
+                            f"klassas därför minst '{hojd.value}'.")
+            r.klass = hojd
+            r.needs_review = True
+            # Samma som när beskrivningen själv har personsignaler: ett lås, ingen fråga.
+            r.needs_confirmation = False
+            r.confirmation_question = None
     # ETIKETTGOLV: beskrivningen vet inget om bilagorna. Har en etikett redan höjt appen
     # (raden "… → personuppgift" i project.md) får publiceringen inte sänka den igen.
     # Bara när etiketterna är aktiverade — avstängt ger raderna inget golv.

@@ -6,8 +6,9 @@ host-sidan-skript via SSH med en `command="..."`-låst nyckel (`authorized_keys`
 `command=`-forcering) — samma idé som docker-socket-proxy används för
 build-runner (F-40), fast med SSH i stället för Docker-API:t. Skriptet
 (`scripts/felfixare_deploy.sh`, installeras på servern separat) gör själv
-`git pull --ff-only && docker compose build && docker compose up -d` samt en
-egen hälsokontroll (`docker compose ps` — inga containrar får vara
+`git pull --ff-only` och kör sedan plattformens `scripts/deploy.sh` (via en root-ägd
+kopia som måste vara lika med main: compose-filerna i rätt ordning, `up -d --no-deps`
+och kontroll av SSO-kedjan) samt en egen hälsokontroll (inga containrar får vara
 restarting/exited), och avslutar med exit-kod 0 (grönt) eller !=0 (rött).
 Så länge nyckeln inte är installerad på servern MISSLYCKAS anropet ofarligt
 (loggas, ingen deploy sker) — motorn fungerar fullt ut i "föreslå + PR"-läge

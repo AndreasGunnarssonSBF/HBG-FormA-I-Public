@@ -5,11 +5,15 @@
 # authorized_keys-rad, så att agent-fixer-containern (som bara har DENNA nyckel)
 # kan trigga EXAKT det här skriptet och inget annat.
 #
-# INSTALLERAT (2026-11-09) som en ROOT-ÄGD KOPIA utanför repot:
+# INSTALLERAT som ROOT-ÄGDA KOPIOR utanför repot – BÅDA två:
 #   sudo install -o root -g root -m 755 agent-fixer/scripts/felfixare_deploy.sh /usr/local/sbin/felfixare-deploy
-# Repot är monterat läs/skriv i agent-fixer-containern; pekade nyckeln på filen i repot
-# kunde containern skriva om skriptet och sedan köra det på värden. Ändras skriptet här
-# måste kopian installeras om för hand.
+#   sudo install -o root -g root -m 755 scripts/deploy.sh /usr/local/sbin/formai-deploy
+# Repot är monterat läs/skriv i agent-fixer-containern. Körde vi skript ur repot kunde
+# containern skriva om dem mellan kontrollen och körningen och sedan köra sin kod på
+# värden. Därför körs scripts/deploy.sh via sin root-ägda kopia, och kopian måste vara
+# byte för byte lika med main – annars RÖTT (exit 4) tills den installerats om.
+# Kopiorna hålls i takt av scripts/deploy.sh: varje manuell driftsättning installerar om
+# en kopia som skiljer sig från main, direkt efter sin pull (LOGG #226).
 #
 # authorized_keys-rad (ubuntu, egen nyckel som bara finns i felfixarens /data):
 #   command="/usr/local/sbin/felfixare-deploy",no-port-forwarding,no-X11-forwarding,
@@ -19,13 +23,15 @@
 # släpper bara igenom namn ur ALLOWLIST nedan — allt annat ignoreras. agent-fixer
 # själv står medvetet INTE i listan: felfixaren får aldrig bygga om sig själv.
 #
-# Gör: git pull --ff-only (PR:en är redan mergad på GitHub) -> up -d --build med
-# ALLA SEX compose-filerna (färre filer nollställer bl.a. SSO-kedjan, se
-# DRIFTSATTNING_LOGG 2026-09-05; lyssna-filen tillagd 2026-11-21 så att containrarnas
-# compose-etiketter blir desamma som vid en vanlig driftsättning) -> hälsokontroll. Exit 0 = grönt, annars rött
-# (agent-fixer gör då en revert-commit och anropar skriptet igen).
+# Gör: git pull --ff-only (PR:en är redan mergad på GitHub) -> scripts/deploy.sh
+# (samma väg som en vanlig driftsättning sedan 2026-12-07: alla sex compose-filer i rätt
+# ordning med sso SIST, bygg, up -d --no-deps, och kontroll av forma-ui-prod:s
+# SSO-kedja och traefik-etiketterna, LOGG #222/#225) -> hälsokontroll. Exit 0 = grönt,
+# annars rött (agent-fixer gör då en revert-commit och anropar skriptet igen).
 set -euo pipefail
-cd /opt/formai
+KATALOG=/opt/formai
+DEPLOY=/usr/local/sbin/formai-deploy
+cd "$KATALOG"
 
 ALLOWLIST="app-sandbox policy forma-ui"
 TJANSTER=""
@@ -58,10 +64,24 @@ if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
 fi
 echo "HEAD = origin/main = $(git rev-parse --short HEAD)"
 
-echo "== docker compose up -d --build$TJANSTER =="
-docker compose -f docker-compose.yml -f deploy/skapa/compose.skapa.yml \
-  -f deploy/cutover/compose.forma-ui.yml -f deploy/felfixare/compose.felfixare.yml \
-  -f deploy/sso/compose.sso.yml -f deploy/lyssna/compose.lyssna.yml up -d --build $TJANSTER
+# Kopian av deploy.sh ska vara main:s. Annars kan compose-ordningen ha ändrats i main
+# utan att felfixaren följer med – då hellre rött än en driftsättning med gammal ordning.
+echo "== kontroll: $DEPLOY = scripts/deploy.sh i main =="
+if [ ! -x "$DEPLOY" ] || ! git show "origin/main:scripts/deploy.sh" | cmp -s - "$DEPLOY"; then
+  echo "RÖTT — $DEPLOY saknas eller skiljer sig från scripts/deploy.sh i main. Nästa manuella"
+  echo "  'bash scripts/deploy.sh <tjänst>' installerar om den, eller för hand:"
+  echo "  sudo install -o root -g root -m 755 $KATALOG/scripts/deploy.sh $DEPLOY"
+  exit 4
+fi
+
+# FORMAI_DEPLOY_DRAGIT: pullen är redan gjord och kontrollerad ovan – deploy.sh ska
+# inte pulla igen eller byta till repots version av sig själv.
+echo "== deploy.sh$TJANSTER =="
+# shellcheck disable=SC2086  # TJANSTER ska delas upp i ord
+if ! FORMAI_DEPLOY_DRAGIT=1 FORMAI_KATALOG="$KATALOG" bash "$DEPLOY" $TJANSTER; then
+  echo "RÖTT — deploy.sh misslyckades (se slutkoden ovan; 10 = forma-ui:s SSO-kedja avviker)."
+  exit 1
+fi
 
 echo "== hälsokontroll: väntar 20s, kollar att tjänsterna kör =="
 sleep 20

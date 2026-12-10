@@ -1,0 +1,60 @@
+:root { --bg:#f6f7f9; --card:#fff; --ink:#1b2733; --muted:#5b6b7b; --accent:#0b6e99; --accent-soft:#e6f1f6; --line:#e3e8ee; --red:#b42318; --red-soft:#fdecea; --amber:#8a5a00; }
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink);line-height:1.45}
+.wrap{max-width:1180px;margin:0 auto;padding:24px}
+h1{font-size:1.6rem;margin:0 0 4px}
+h2{font-size:1.2rem;margin:0 0 12px}
+h3{font-size:1rem;margin:0 0 6px}
+.sub{color:var(--muted);margin:0 0 18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;margin-bottom:14px}
+.ruta{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:14px;margin:14px 0}
+label{display:block;font-weight:600;margin:12px 0 4px}
+input,textarea,select{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff;color:inherit}
+textarea{resize:vertical}
+input[type=checkbox]{width:auto}
+input[type=file]{padding:6px;background:var(--bg)}
+button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:10px 16px;font:inherit;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+button.sekundar{background:#fff;color:var(--accent);border:1px solid var(--accent)}
+button.lank{background:none;color:var(--accent);padding:0 6px;text-decoration:underline}
+.muted{color:var(--muted)}
+.small{font-size:.85rem}
+.row{display:flex;gap:10px;align-items:center;justify-content:space-between;margin-top:14px;flex-wrap:wrap}
+.row.slut{justify-content:flex-end}
+.row h2{margin:0}
+.tva{display:grid;gap:0 20px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+.steg{display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap}
+.steg button{background:#fff;color:var(--muted);border:1px solid var(--line);display:flex;gap:8px;align-items:center}
+.steg button.aktiv{color:var(--ink);border-color:var(--accent);box-shadow:inset 0 -3px 0 var(--accent)}
+.steg .nr{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--accent-soft);color:var(--accent);font-size:.8rem;font-weight:700}
+.meddelande{padding:10px 14px;border-radius:8px;margin-bottom:12px;background:var(--accent-soft)}
+.meddelande.fel{background:var(--red-soft);color:var(--red)}
+.meddelande.busy{background:#fff7e0;color:var(--amber)}
+.varning{color:var(--red)}
+.tabellwrap{overflow:auto;border:1px solid var(--line);border-radius:8px;margin-top:8px}
+table{border-collapse:collapse;width:100%;font-size:.9rem}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{background:var(--bg);position:sticky;top:0;font-weight:600;white-space:nowrap}
+.forhand td{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kort td input,.kort td textarea{padding:5px 7px;font-size:.88rem;min-width:110px}
+.kort td:nth-child(2) textarea{min-width:220px}
+.kort td:nth-child(3) textarea{min-width:300px}
+.kort tr.av td{opacity:.45}
+.kort tr.harfel td{background:var(--red-soft)}
+.kort tr.felrad td{color:var(--red);font-size:.82rem;padding-top:0;background:var(--red-soft)}
+.flerval{border:0;padding:0;margin:12px 0 0}
+.flerval legend{font-weight:600;margin-bottom:6px;padding:0}
+.chip{display:inline-flex;align-items:center;gap:6px;font-weight:400;margin:0 6px 6px 0;padding:5px 10px;border:1px solid var(--line);border-radius:999px;cursor:pointer;background:#fff}
+.chip.pa{border-color:var(--accent);background:var(--accent-soft)}
+.chip input{margin:0}
+.ordning{font-size:.75rem;font-weight:700;color:var(--accent)}
+.kryss{display:flex;gap:8px;align-items:center;font-weight:400}
+.namnlista{display:grid;gap:6px;grid-template-columns:repeat(auto-fit,minmax(380px,1fr))}
+.namnrad{display:grid;grid-template-columns:150px 1fr;gap:10px;align-items:center;margin:0;font-weight:400}
+.exempel{margin-top:16px}
+.kortvy{border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:8px;padding:12px;max-width:420px;background:#fff;margin-top:4px}
+.kortvy p{margin:6px 0;white-space:pre-wrap;font-size:.9rem}
+.kortvy .meta{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:.8rem;color:var(--muted)}
+code{background:var(--bg);padding:1px 5px;border-radius:4px}
+ol{padding-left:20px;margin:6px 0 0}
+li{margin:4px 0}

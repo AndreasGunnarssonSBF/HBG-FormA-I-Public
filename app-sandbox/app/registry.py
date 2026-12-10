@@ -197,6 +197,18 @@ class Registry:
             )
         con.close()
 
+    def set_title(self, project_id: str, title: str) -> bool:
+        """Byt BARA namnet. Rör inte status, ägare, nyckel eller last_seen (till skillnad
+        från upsert, som återupptar en arkiverad app). False om appen inte finns."""
+        con = self._conn()
+        with con:
+            cur = con.execute(
+                "UPDATE apps SET title=? WHERE project_id=?", (title, safe_name(project_id))
+            )
+        ok = cur.rowcount > 0
+        con.close()
+        return ok
+
     def set_status(self, project_id: str, status: str) -> bool:
         con = self._conn()
         with con:

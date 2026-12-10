@@ -7,6 +7,15 @@ inloggning och med klassningen av informationen som styr vilken AI-modell som f�
 Den byggdes av en svensk kommun för att ersätta osupporterade "vibe coding"-tjänster i molnet
 och delas här som öppen källkod så att fler kan köra den själva.
 
+## Inga åtaganden
+
+Koden delas i befintligt skick under [EUPL-1.2](LICENSE). Den kommer utan support, utan garanti
+för underhåll eller uppdateringar och utan ansvar för driften hos er (se artikel 7 och 8 i EUPL,
+om garanti och ansvar). Varje kommun ansvarar själv för sin installation, sin
+informationssäkerhet och sin konsekvensbedömning (DPIA). Läs [BESLUT.md](BESLUT.md) och
+[SAKERHET.md](SAKERHET.md) innan ni börjar. Frågor och förslag tar vi gärna emot som GitHub
+Issues, men vi lovar inte att svara.
+
 ## Vad den gör
 
 - **Bygg:** beskriv en app med egna ord. FormA(I) skriver koden, bygger den i en instängd

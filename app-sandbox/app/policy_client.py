@@ -186,9 +186,11 @@ async def is_data_admin(email: str | None) -> bool:
 
 
 async def classify_app(project_id: str, title: str, description: str, summary: str = "",
-                       requested_class: str | None = None) -> None:
+                       requested_class: str | None = None,
+                       kallkod_falt: list[str] | None = None) -> None:
     """Trigga policyns klassning + '## Översikt' för en nyss publicerad app. Sväljer alla fel.
-    requested_class ('öppen') = användarens Skapa-lane-val; hedras bara om inga PII-signaler."""
+    requested_class ('öppen') = användarens Skapa-lane-val; hedras bara om inga PII-signaler.
+    kallkod_falt = personfälten i importerad kod (kallsignaler.personfalt); kan bara höja."""
     if not settings.policy_url:
         return
     payload = {
@@ -200,6 +202,8 @@ async def classify_app(project_id: str, title: str, description: str, summary: s
         "summary": (summary or "").strip()[:12000],
         "requested_class": requested_class,
     }
+    if kallkod_falt:
+        payload["kallkod_falt"] = list(kallkod_falt)
     try:
         async with httpx.AsyncClient(timeout=30) as c:
             r = await c.post(settings.policy_url + "/classification/classify-app", json=payload)

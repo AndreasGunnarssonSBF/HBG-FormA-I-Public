@@ -76,6 +76,8 @@ export interface TemplatePick {
   // Skelettet är den färdiga appen: byggs direkt utan modell om startprompten är orörd.
   exakt?: boolean;
   startprompt?: string;
+  // Mallens dataklass. Avgör om en exakt mall får starta i öppna lanen (bara 'öppen').
+  dataklass?: string;
 }
 
 /* Här låg LANES: texterna till korten "Forma" och "Skapa". Korten togs bort 2026-09-11
@@ -165,6 +167,7 @@ interface Card {
   prompt: string;
   hasScaffold: boolean;
   exakt?: boolean;
+  dataklass?: string;
   description?: string;
   guidance?: string; // "Välj den här när…" — vägledning i klarspråk
   category?: string;
@@ -374,7 +377,7 @@ export default function Landing({ onSubmit, onGuide, onImport, onChat, funktione
     setValue(t.prompt);
     setSelectedTpl({
       label: t.label,
-      pick: { id: t.id, hasScaffold: t.hasScaffold, exakt: !!t.exakt, startprompt: t.prompt },
+      pick: { id: t.id, hasScaffold: t.hasScaffold, exakt: !!t.exakt, startprompt: t.prompt, dataklass: t.dataklass },
     });
     // Låt användaren se och redigera texten innan bygget startar.
     requestAnimationFrame(() => {
@@ -413,6 +416,7 @@ export default function Landing({ onSubmit, onGuide, onImport, onChat, funktione
               prompt: t.startprompt,
               hasScaffold: t.has_scaffold,
               exakt: !!t.exakt,
+              dataklass: t.dataklass,
               description: t.beskrivning,
               guidance: t.nar,
               category: t.kategori || 'Övrigt',

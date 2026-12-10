@@ -31,6 +31,7 @@ ihop den med formai-data** (F-41) så att appen kan lagra/läsa sina egna data. 
 | `POST /apps/{id}` *(admin)* | Publicera app + provisionera datalager → `{url}` |
 | `GET /apps` *(admin)* | Lista appar + status |
 | `POST /apps/{id}/archive` · `/resume` *(admin)* | Pausa/återuppta |
+| `PUT /apps/{id}/title` *(ägare/admin)* | Byt namn i Mina appar. Rör bara namnet; ett bygge skriver inte över ett namn som redan finns |
 | `DELETE /apps/{id}` *(admin)* | Avregistrera app |
 | `POST /maintenance/sweep` *(admin)* | Arkivera inaktiva (TTL) |
 | `GET /app/{id}/...` | Serverar den byggda appen |

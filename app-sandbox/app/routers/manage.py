@@ -17,7 +17,7 @@ from pydantic import BaseModel
 
 from .. import adresser
 from .. import (accessreview, bilder, builder, codereview, depscan, egress, filgallring, generate, rum, utkast,
-                larm, obslog, policy_client, versions)
+                kallsignaler, larm, obslog, policy_client, versions)
 from .. import formaidata_client as hd
 from .._common import (
     MAX_FILES,
@@ -95,6 +95,9 @@ class PublishReq(BaseModel):
     note: str = ""
     # Skapa öppen lane: användarens lane-val. Hedras bara om klassningen säger 'öppen'.
     open_lane: bool = False
+    # Importera kod ("Lägg in den som den är"): koden har ingen prompt, och beskrivningen är
+    # bara appens namn. Då läses källkodens personfält in i klassningen (kallsignaler.py).
+    importerad: bool = False
     files: list[PublishFile]
     # Versionen arbetsytan utgick från (2026-10-21). Ett bygge skickar HELA källkoden
     # som fliken har — en gammal flik skrev därför tyst över en nyare version som supporten
@@ -378,6 +381,57 @@ def _agare_vid_bygge(project_id: str, onskad: str | None) -> str | None:
     return None if (reg.get(project_id) or {}).get("owner_email") else onskad
 
 
+def _titel_vid_bygge(project_id: str, onskad: str | None) -> str:
+    """Namnet ändras inte av ett bygge när appen redan har ett. Namnet byts med
+    PUT /apps/{id}/title (Byt namn i Mina appar). Annars skrev en Bygg-flik som öppnades
+    före namnbytet tillbaka det gamla namnet vid nästa bygge. En app som saknar namn,
+    eller bara har sitt id som namn, får det namn bygget skickar.
+
+    Reservnamnet sparas rått (`title or project_id`), medan registret lagrar id:t genom
+    safe_name – båda formerna räknas därför som "inget riktigt namn"."""
+    nu = ((reg.get(project_id) or {}).get("title") or "").strip()
+    if nu and nu not in (project_id, safe_name(project_id)):
+        return nu
+    return onskad or project_id
+
+
+TITEL_MAX = 80
+
+
+def _rensa_titel(titel: str) -> str:
+    """Blanksteg i början och slutet bort, radbrytningar och tabbar till mellanslag."""
+    return " ".join((titel or "").split())
+
+
+class TitelIn(BaseModel):
+    title: str
+
+
+@router.put("/apps/{project_id}/title")
+async def byt_namn(
+    project_id: str,
+    body: TitelIn,
+    x_admin_key: str | None = Header(default=None),
+    x_auth_request_email: str | None = Header(default=None),
+) -> dict:
+    """Byt namn på appen (det som syns i Mina appar). Bara ägaren eller en admin.
+
+    Ändrar BARA namnet i registret: inte datalagret, ägaren, nivån, delningarna eller
+    appens kod. `<title>` och rubriker i appen ändras i Bygg som vanligt."""
+    await _krav_agarratt(x_admin_key, x_auth_request_email, project_id)
+    titel = _rensa_titel(body.title)
+    if not titel:
+        raise HTTPException(status_code=422, detail="Skriv ett namn på appen.")
+    if len(titel) > TITEL_MAX:
+        raise HTTPException(status_code=422, detail=f"Namnet får vara högst {TITEL_MAX} tecken.")
+    if not reg.set_title(project_id, titel):
+        raise HTTPException(status_code=404, detail="Appen finns inte.")
+    # Själva namnet loggas inte: det är fritext och kan innehålla personnamn.
+    obslog.log_event("namnbyte", level="info", app_id=project_id, user=x_auth_request_email,
+                     stage="bytt", message=f"namnet bytt ({len(titel)} tecken)")
+    return {"app": _public(reg.get(project_id))}
+
+
 class BildUpp(BaseModel):
     namn: str
     data_base64: str
@@ -499,10 +553,11 @@ async def publish_files(
         project_key = prov.get("project_key")
     except Exception:  # noqa: BLE001
         project_key = None
-    rec = reg.upsert(project_id, body.title or project_id, project_key,
+    titel = _titel_vid_bygge(project_id, body.title)
+    rec = reg.upsert(project_id, titel, project_key,
                      owner_email=_agare_vid_bygge(project_id, body.owner_email or x_auth_request_email))
     # F-11: tvinga fram dataklassning + '## Översikt' serverside (best-effort, blockerar aldrig).
-    await policy_client.classify_app(project_id, body.title or project_id, body.description, body.summary)
+    await policy_client.classify_app(project_id, titel, body.description, body.summary)
     return {
         "app": _public(rec),
         "url": f"{settings.base_path}/{rec['project_id']}/",
@@ -535,13 +590,23 @@ async def build_app_endpoint(
                          message="bygge stoppat av röd linje")
         raise HTTPException(status_code=422, detail=rod_linje)
     n = _write_source(project_id, body.files)
-    title = body.title or project_id
+    title = _titel_vid_bygge(project_id, body.title)
     owner = body.owner_email or x_auth_request_email
     # Skapa öppen lane: avgör SERVERSIDE om appen faktiskt är öppen (klassningsgrinden
     # bouncar persondata tillbaka). Styr både förkontrollen (släpper allowlistade embeds)
     # och project.md-klassen (som i sin tur avgör app-CSP:n vid servering). Fail-safe → säker.
     requested_class = "öppen" if body.open_lane else None
-    open_lane = await policy_client.resolve_open_lane(body.description, body.open_lane)
+    # IMPORT (LOGG #227): namnet säger inget om datan. Planner-förberedaren tog namn och e-post
+    # till handläggare men klassades öppen, och appens ./ai/chat hade gått till molnet.
+    # Personfälten i koden går med till klassningen; de kan bara höja klassen.
+    kallkod_falt = kallsignaler.personfalt(body.files) if body.importerad else []
+    if kallkod_falt:
+        obslog.log_event("build", level="info", app_id=project_id, stage="import-personfalt",
+                         message="personfält i importerad kod: " + ", ".join(kallkod_falt))
+    # Öppen lane kräver att klassningen säger öppen. Personfält gör att den inte gör det
+    # (asymmetriska regeln), så frågan behöver inte ställas.
+    open_lane = False if kallkod_falt else await policy_client.resolve_open_lane(
+        body.description, body.open_lane)
 
     async def on_done(out_dir: str) -> str:
         # UTKASTLÄGE (2026-10-12): bygget går till utkastet, inte till den publicerade
@@ -554,11 +619,15 @@ async def build_app_endpoint(
             project_key = prov.get("project_key")
         except Exception:  # noqa: BLE001
             project_key = None
-        reg.upsert(project_id, title, project_key, owner_email=_agare_vid_bygge(project_id, owner))
+        # Namnet läses om här: ett namnbyte medan bygget pågick ska stå kvar, både i
+        # registret och i översikten/klassningen nedan.
+        titel = _titel_vid_bygge(project_id, title)
+        reg.upsert(project_id, titel, project_key, owner_email=_agare_vid_bygge(project_id, owner))
         # F-11: dataklassning + '## Översikt' (best-effort). Använd bolts summary om
         # den finns, annars generera server-side från källkoden (lokala modellen).
-        ov = body.summary or await policy_client.gen_overview(title, body.description, body.files)
-        await policy_client.classify_app(project_id, title, body.description, ov, requested_class)
+        ov = body.summary or await policy_client.gen_overview(titel, body.description, body.files)
+        await policy_client.classify_app(project_id, titel, body.description, ov, requested_class,
+                                         kallkod_falt=kallkod_falt)
         # Versionshistorik: spara källkod + bygge som en återställningspunkt. Filkopiering
         # är blockerande → egen tråd. Bäst-ansträngning: ett bygge som lyckats får aldrig
         # falla på att historiken inte kunde skrivas.

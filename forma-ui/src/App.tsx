@@ -4,12 +4,13 @@ import Header from './components/Header';
 import Landing, { type TemplatePick } from './components/Landing';
 import ErrorBoundary from './components/ErrorBoundary';
 import {
-  fetchIdentity, fetchAppSource, fetchFunktioner, hamtaOnboardingStatus,
+  fetchIdentity, fetchAppSource, fetchFunktioner, hamtaOnboardingStatus, arOppenMiljo,
   type Chefsbekraftelse, type Identity, type AppItem, type OnboardingStatus,
 } from './lib/api';
 import { type Attachment } from './lib/attachments';
 import { installGlobalErrorReporting, rensaStaleChunkFlagga } from './lib/obs';
 import { titel, useProfil } from './lib/profil';
+import { arUtloggad, installeraInloggningsvakt, lyssnaPaUtloggning } from './lib/inloggning';
 
 // B6 del 3: animationsfeatures lazy-laddas i egen chunk (se lib/motion.ts) så den
 // initiala bundlen förblir liten. strict-läge → komponenter måste använda `m.*` (ej motion.*).
@@ -76,6 +77,14 @@ export default function App() {
     if (view !== 'home') setForifylld(undefined);
   }, [view]);
 
+  // Utgången SSO-inloggning: en flik som stått öppen längre än cookien lever får
+  // omdirigeringar i stället för svar. Visas som en banner i stället för "Kunde inte nå servern."
+  const [utloggad, setUtloggad] = useState(arUtloggad);
+  useEffect(() => {
+    installeraInloggningsvakt();
+    return lyssnaPaUtloggning(setUtloggad);
+  }, []);
+
   useEffect(() => {
     installGlobalErrorReporting(); // B8: fånga globala fel + obehandlade rejektioner
     rensaStaleChunkFlagga();       // ny kod lever → nästa driftsättning får ladda om igen
@@ -110,9 +119,12 @@ export default function App() {
     const norm = (s?: string) => (s || '').replace(/\s+/g, ' ').trim();
     const exakt = !!picked?.exakt && norm(p) === norm(picked.startprompt) && !(atts && atts.length);
     setTemplate(picked ? { ...picked, exakt } : picked);
-    // Exakta mallar är klassade öppen i mallkatalogen. Servern klassar ändå själv vid
-    // bygget (resolve_open_lane) och tar ned lanen om innehållet säger något annat.
-    setOpenLane(exakt || !!lane);
+    // En exakt mall startar i öppna lanen bara om mallen själv är klassad öppen (demomallarna).
+    // En exakt mall med personuppgifter (t.ex. Planner-förberedaren) byggs i säker lane.
+    // Okänd klass → säker. Servern klassar ändå själv vid bygget (resolve_open_lane) och
+    // tar ned lanen om innehållet säger något annat.
+    const oppenMall = exakt && arOppenMiljo(picked?.dataklass);
+    setOpenLane(oppenMall || !!lane);
     setAttachments(atts ?? []); // mallar/GettingStarted skickar inga → nollställ
     setView('workspace');
   };
@@ -180,6 +192,18 @@ export default function App() {
         openLane={openLane}
         funktioner={funktioner}
       />
+      {utloggad && (
+        <div role="alert" className="flex flex-wrap items-center justify-center gap-3 border-b border-line bg-bris px-4 py-2 text-sm text-ink">
+          <span>Din inloggning har gått ut. Logga in igen för att fortsätta.</span>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="rounded-lg bg-accent px-3 py-1 text-sm font-medium text-on-accent hover:bg-accent-dk"
+          >
+            Logga in igen
+          </button>
+        </div>
+      )}
       <div id="huvudinnehall" tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
         <ErrorBoundary>
         <Suspense fallback={<ViewLoading />}>

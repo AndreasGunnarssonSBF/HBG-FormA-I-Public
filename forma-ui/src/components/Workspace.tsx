@@ -39,7 +39,9 @@ import {
   flyttaInGrund,
   type FlyttaInPlan,
   type FlyttaInSteg,
+  hamtaRegistretsNamn,
 } from '../lib/api';
+import { namnForBygge } from '../lib/appnamn';
 import { backendNamn } from '../lib/backendNamn';
 import { buildAttachmentBlock, checkPromptBudget, etiketterFor, exempelbilderFor, extractFile, type Attachment, type EtikettUt } from '../lib/attachments';
 import { etikettText } from '../lib/etiketter';
@@ -1008,17 +1010,26 @@ export default function Workspace({ initialPrompt, templateId, hasScaffold, exak
 
   const buildOnce = async (attempt = 0): Promise<{ ok: boolean; url?: string; errors?: string[]; error?: string; logg?: string; gammalBas?: boolean }> => {
     const list = orderRef.current.map((p) => ({ path: p, content: filesRef.current[p] ?? '', encoding: 'utf8' }));
+    // Namnet kan ha bytts i Mina appar sedan fliken öppnades. Registrets namn vinner (samma
+    // regel som servern), så att rubriken och klassningens beskrivning inte bär det gamla.
+    const namn = namnForBygge(await hamtaRegistretsNamn(projectId.current), projectId.current, appName);
+    if (namn !== appName) setAppTitle(namn);
     const started = await startBuild(projectId.current, list,
-      { title: appName, openLane, note: versionsEtikett(attempt), basVersion: basVersion.current,
+      { title: namn, openLane, note: versionsEtikett(attempt), basVersion: basVersion.current,
         // Publiceringen klassar appen på det här fältet. Utan meningen klassades en testdata-app
         // på sitt namn ("Elevfrånvaro" → personuppgift) och nästa ändring gick lokalt.
-        description: testdataApp ? `${appName}. ${TESTDATA_MENING}` : undefined });
+        description: testdataApp ? `${namn}. ${TESTDATA_MENING}` : undefined });
     if (!started.ok) return { ok: false, error: started.error || 'okänt fel', gammalBas: started.gammalBas };
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     for (let i = 0; i < 180; i++) {
       await sleep(2500);
       const s = await getBuildStatus(projectId.current);
-      if (s.status === 'done' && s.url) return { ok: true, url: s.url };
+      if (s.status === 'done' && s.url) {
+        // Ett namnbyte medan bygget pågick står kvar i registret – visa det namnet.
+        const efter = namnForBygge(await hamtaRegistretsNamn(projectId.current), projectId.current, namn);
+        if (efter !== namn) setAppTitle(efter);
+        return { ok: true, url: s.url };
+      }
       if (s.status === 'error') return { ok: false, errors: s.errors, error: s.error, logg: s.log_tail };
       // Kö: servern bygger högst ett par appar samtidigt. Står man och väntar ska det
       // SÄGAS — annars ser väntan ut som en hängning, och det var precis vad en

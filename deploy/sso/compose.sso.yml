@@ -6,6 +6,8 @@
 #  Self-consent verifierad 2026-09-04 → INGEN IT-admin-consent behövs för login.
 #  Varje @kommun.example-användare self-consentar en gång vid första inloggningen.
 #
+#  DRIFTSÄTT MED `bash scripts/deploy.sh <tjänster>` – det har ordningen och kontrollerar
+#  forma-ui-prod:s middlewares efter up (LOGG #222). Kommandot nedan är historik.
 #  Apply (som SISTA -f, efter cutover- OCH felfixare-filen):
 #    docker compose -f docker-compose.yml \
 #                   -f deploy/skapa/compose.skapa.yml \

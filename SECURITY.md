@@ -8,8 +8,9 @@ Beskriv:
 - hur det återskapas, så kort som möjligt,
 - vilken påverkan du ser (läsa andras data, ta sig ur ett bygge, komma förbi inloggningen …).
 
-Vi bekräftar mottagandet inom fem arbetsdagar och berättar hur vi går vidare. Rättningen
-publiceras med en post i `CHANGELOG.md` och, när det behövs, en säkerhetsrådgivning här.
+Vi läser rapporterna, men vi lovar ingen svarstid och ingen rättning (se "Inga åtaganden" i
+[README.md](README.md)). När vi rättar en brist publiceras rättningen med en post i
+`CHANGELOG.md` och, när det behövs, en säkerhetsrådgivning här.
 Tala gärna om ifall du vill bli nämnd.
 
 ## Driver ni en egen installation?

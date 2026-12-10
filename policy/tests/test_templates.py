@@ -72,21 +72,45 @@ def test_instantiate_skriver_inte_over_befintlig_project_md(tmp_path):
     assert "personuppgift" in project_md.read_project_md("proj-befintlig")
 
 
-def test_exakt_mall_har_skelett_och_ar_oppen():
-    """En exakt mall byggs utan modell: den MÅSTE ha ett skelett med index.html och vara
-    klassad öppen (demomallen visas publikt). exakt utan skelett ignoreras."""
+# Namnrymder i XML-format (SVG, Office Open XML) är identifierare, inga anrop.
+_NAMNRYMDER = r"https?://(?:schemas\.openxmlformats\.org|schemas\.microsoft\.com|www\.w3\.org|purl\.org)/[^\s\"'`<>]*"
+
+
+def test_exakt_mall_har_skelett_utan_externa_adresser():
+    """En exakt mall byggs utan modell: den MÅSTE ha ett skelett med index.html och får
+    inte anropa externa adresser. exakt utan skelett ignoreras.
+
+    Dataklassen får vara vilken som helst (2026-12-08, Planner-förberedaren är klassad
+    personuppgift). Lanen styrs av klassen i forma-ui (App.tsx: bara en exakt mall klassad
+    öppen startar i öppna lanen), så en exakt mall med personuppgifter byggs i säker lane."""
     exakta = [t for t in templates.list_templates() if t.exakt]
     if not exakta:
         import pytest
         pytest.skip("inga exakta mallar – kommunpaketet har inte organisationens demomallar")
+    import re
     for t in exakta:
-        assert t.dataklass in ("öppen", "oppen"), t.id
         filer = templates.read_template_scaffold(t.id) or []
         sokvagar = {f["path"] for f in filer}
         assert {"index.html", "package.json", "src/main.jsx"} <= sokvagar, t.id
         # Bara relativa plattformsvägar – inga externa adresser i koden. En vanlig länk
-        # (href, t.ex. bildlicensen i sidfoten) och en SVG-namnrymd (xmlns) är inga anrop.
-        import re
+        # (href, t.ex. bildlicensen i sidfoten) och en XML-namnrymd är inga anrop.
         for f in filer:
             utan_lankar = re.sub(r"""(href|xmlns(:\w+)?)=["']https?://[^"']*["']""", "", f["content"])
+            utan_lankar = re.sub(_NAMNRYMDER, "", utan_lankar)
             assert "http://" not in utan_lankar and "https://" not in utan_lankar, (t.id, f["path"])
+
+
+def test_demomallarna_ar_fortfarande_oppna():
+    """Demomallarna visas publikt och ska förbli öppna, även om regeln ovan släppts."""
+    for t in templates.list_templates():
+        if t.id in ("utedagen", "beccas-godbitar"):
+            assert t.dataklass in ("öppen", "oppen"), t.id
+
+
+def test_exakt_mall_med_personuppgifter_har_ratt_klass_i_project_md():
+    """En exakt mall som inte är öppen måste bära samma klass i sin project.md, så att
+    den byggda appen får rätt modellval vid körning (lokal modell för personuppgift)."""
+    for t in templates.list_templates():
+        if t.exakt and t.dataklass not in ("öppen", "oppen"):
+            klass = classification.extract_classification(templates.read_template_project_md(t.id))
+            assert klass is not None and klass.value == t.dataklass, t.id

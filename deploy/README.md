@@ -7,6 +7,20 @@ Förberedande konfiguration för driftsättningen på servern. Allt här är
 > Inget i denna mapp innehåller hemligheter. Hemligheter sätts i `.env` på servern
 > (aldrig incheckat — se `.gitignore`).
 
+## Driftsätt med skriptet – alltid
+
+```bash
+bash scripts/deploy.sh <tjänst> [<tjänst> …]     # i /opt/formai
+bash scripts/deploy.sh --torr <tjänst>           # visa kommandona utan att köra dem
+```
+
+Skriptet kör `git pull --ff-only`, bygger och kör `up -d --no-deps` med alla sex compose-filer i
+rätt ordning (**`deploy/sso/compose.sso.yml` sist**), och jämför sedan containrarnas
+`traefik.*`-etiketter med `docker compose … config`. Avviker `forma-ui-prod`:s middlewares
+stannar det med slutkod 10 – utan automatisk återställning. Skäl: label-listor ersätts av den
+sista filen som definierar dem; fel ordning gav 2026-12-03 en forma utan inloggning i 38 s (LOGG #222).
+Kommandona längre ned i den här filen är historik från uppstarten.
+
 ## Innehåll
 
 - **`sso/oauth2-proxy.cfg`** — oauth2-proxy mot Entra ID (Azure AD) för SSO (F-20).

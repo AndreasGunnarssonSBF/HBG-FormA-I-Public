@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, m, useReducedMotion } from 'framer-motion';
-import { Eye, Pencil, Trash2, Archive, RotateCcw, Plus, RefreshCw, Share2, X, PlayCircle, Globe, Lock, UserCheck, Building2, KeyRound, ShieldCheck } from 'lucide-react';
+import { Eye, Pencil, PenLine, Trash2, Archive, RotateCcw, Plus, RefreshCw, Share2, X, PlayCircle, Globe, Lock, UserCheck, Building2, KeyRound, ShieldCheck } from 'lucide-react';
 import BehorighetDialog from './BehorighetDialog';
+import { APPNAMN_MAX, appnamnFel, arNyttNamn, rensaAppnamn } from '../lib/appnamn';
 import {
   listApps,
   deleteApp,
   setAppStatus,
   shareApp,
   overlatApp,
+  bytAppnamn,
   requestPublish,
   sankAtkomst,
   hamtaKlassning,
@@ -239,6 +241,36 @@ export default function MyApps({ onBuildNew, onEdit, editError }: Props) {
       load();
     } else {
       setError(r.error || 'Kunde inte överlåta appen.');
+    }
+  };
+
+  /**
+   * Byt namn på appen – det namn som syns här i Mina appar. Samma enkla fält som Överlåt.
+   * Att be AI:n i Bygg om ett nytt namn ändrar bara appens kod, inte det här namnet.
+   * Det nya namnet sätts i listan direkt, och listan hämtas sedan om.
+   */
+  const onBytNamn = async (app: AppItem) => {
+    const nu = app.title || app.project_id;
+    let svar: string | null = nu;
+    // Fel namn (tomt, för långt): säg varför och låt användaren rätta i samma fält.
+    for (;;) {
+      svar = window.prompt(`Nytt namn på "${nu}" (högst ${APPNAMN_MAX} tecken):`, svar ?? nu);
+      if (!arNyttNamn(svar, nu)) return;          // avbrutet eller oförändrat
+      const fel = appnamnFel(svar ?? '');
+      if (!fel) break;
+      window.alert(fel);
+    }
+    const titel = rensaAppnamn(svar ?? '');
+    setBusy(app.project_id);
+    const r = await bytAppnamn(app.project_id, titel);
+    setBusy(null);
+    if (r.ok) {
+      const nytt = r.app?.title || titel;
+      setApps((prev) => prev?.map((a) => (a.project_id === app.project_id ? { ...a, title: nytt } : a)) ?? prev);
+      if (preview?.project_id === app.project_id) setPreview({ ...preview, title: nytt });
+      load();
+    } else {
+      setError(r.error || 'Kunde inte byta namn på appen.');
     }
   };
 
@@ -538,6 +570,15 @@ export default function MyApps({ onBuildNew, onEdit, editError }: Props) {
                         className="flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-sm text-ink transition-colors hover:bg-bris disabled:opacity-40"
                       >
                         <Pencil size={15} aria-hidden="true" /> Redigera
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onBytNamn(app)}
+                        disabled={busy === app.project_id}
+                        title="Byt det namn som syns här i Mina appar"
+                        className="flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-sm text-ink transition-colors hover:bg-bris disabled:opacity-40"
+                      >
+                        <PenLine size={15} aria-hidden="true" /> Byt namn
                       </button>
                       <button
                         type="button"

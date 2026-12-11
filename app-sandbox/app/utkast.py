@@ -56,7 +56,7 @@ def _byt_in(kalla: str, dst: str) -> None:
     staging = dst + ".ny"
     gammal = dst + ".gammal"
     shutil.rmtree(staging, ignore_errors=True)
-    shutil.copytree(kalla, staging)
+    versions.kopiera_utan_lankar(kalla, staging)   # följ aldrig en länk ur bygget
     shutil.rmtree(gammal, ignore_errors=True)
     if os.path.isdir(dst):
         versions._replace(dst, gammal)
@@ -187,7 +187,7 @@ def slang(apps_dir: str, project_id: str, src_dir: str) -> dict:
                     continue
                 p = os.path.join(src_dir, name)
                 shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.remove(p)
-            shutil.copytree(v_src, src_dir, dirs_exist_ok=True)
+            versions.kopiera_utan_lankar(v_src, src_dir, dirs_exist_ok=True)
         # Utan utkast visar förhandsvisningen den publicerade appen (se runtime.serve_utkast).
         shutil.rmtree(utkast_dir(apps_dir, project_id), ignore_errors=True)
     except OSError as e:

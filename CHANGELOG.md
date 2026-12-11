@@ -3,6 +3,18 @@
 Varje version som publiceras här får en post: vad som är nytt, vad som ändrats, vad den som
 uppdaterar måste göra. Säkerhetsrättningar märks **Säkerhet**.
 
+## 1.0.6 – symboliska länkar i bygget
+
+- **Säkerhet:** app-sandbox följer inte längre symboliska länkar ur bygget. Appens egen kod körs
+  i byggboxen och kunde lägga en länk i `dist/` som pekade på något i app-sandbox, till exempel
+  andra appars data eller tjänstens miljövariabler. När bygget kopierades till utkastet
+  följdes länken och innehållet serverades som en fil i appen. Nu tas länkarna bort direkt när
+  bygget är klart, kopiorna till utkast och versionshistorik följer aldrig en länk, och
+  serveringen lämnar aldrig ut en fil utanför appens katalog. Ändrat i `app-sandbox/app/builder.py`,
+  `utkast.py`, `versions.py` och `routers/runtime.py`; test i `app-sandbox/tests/test_symlankar.py`.
+- **Uppdatera:** hämta versionen och bygg om app-sandbox (`docker compose up -d --build app-sandbox`
+  med era compose-filer). Inget annat behöver göras; befintliga appar påverkas inte.
+
 ## 1.0.5 – länk till FormA(I)-kortet
 
 - `README.md`: länken till Dela Digitalt går nu till kortet om FormA(I) (4205) i stället för

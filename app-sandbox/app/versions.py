@@ -43,6 +43,36 @@ MAX_SNAPSHOT_BYTES = 40 * 1024 * 1024
 _SRC_IGNORE = shutil.ignore_patterns("node_modules", "dist", "build", "out", ".git", ".cache", ".npm-cache")
 
 
+def ta_bort_lankar(katalog: str) -> int:
+    """Ta bort alla symboliska länkar under `katalog` (länkarna själva, aldrig målen).
+
+    Bygget kör appens egen kod (vite.config m.m.) i byggboxen. Den koden kan lägga en länk i
+    dist/ som pekar på något i app-sandbox, t.ex. /apps eller /proc/self/environ. Länken är
+    ofarlig i byggboxen men löses upp här, där andra appars data och tjänstens hemligheter
+    finns. En riktig app behöver aldrig länkar i sitt bygge. Returnerar antalet borttagna."""
+    n = 0
+    for rot, kataloger, filer in os.walk(katalog):   # followlinks=False: följ aldrig en länk
+        for namn in list(kataloger) + filer:
+            p = os.path.join(rot, namn)
+            if not os.path.islink(p):
+                continue
+            try:
+                os.unlink(p)
+            except (IsADirectoryError, PermissionError):
+                os.rmdir(p)                           # Windows: katalogkoppling
+            if namn in kataloger:
+                kataloger.remove(namn)
+            n += 1
+    return n
+
+
+def kopiera_utan_lankar(kalla: str, dst: str, ignore=None, dirs_exist_ok: bool = False) -> None:
+    """copytree som aldrig följer symboliska länkar: de kopieras som länkar och tas sedan
+    bort ur kopian. Standardläget (symlinks=False) kopierar i stället det länken pekar på."""
+    shutil.copytree(kalla, dst, symlinks=True, ignore=ignore, dirs_exist_ok=dirs_exist_ok)
+    ta_bort_lankar(dst)
+
+
 def _replace(src: str, dst: str) -> None:
     """os.replace med omförsök. En katalog kan vara tillfälligt låst (indexerare,
     filsynk) — då ska versionen inte tyst utebli, vilket är precis vad ett enda
@@ -158,8 +188,8 @@ def snapshot(apps_dir: str, project_id: str, src_dir: str, dist_dir: str,
     try:
         os.makedirs(tmp, exist_ok=True)
         if os.path.isdir(src_dir):
-            shutil.copytree(src_dir, os.path.join(tmp, "src"), ignore=_SRC_IGNORE)
-        shutil.copytree(dist_dir, os.path.join(tmp, "dist"))
+            kopiera_utan_lankar(src_dir, os.path.join(tmp, "src"), ignore=_SRC_IGNORE)
+        kopiera_utan_lankar(dist_dir, os.path.join(tmp, "dist"))
         meta = {
             "version": n,
             "created_at": time.time(),
@@ -215,12 +245,12 @@ def restore(apps_dir: str, project_id: str, n: int, src_dir: str, dist_dir: str,
                     continue
                 p = os.path.join(src_dir, name)
                 shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.remove(p)
-            shutil.copytree(v_src, src_dir, dirs_exist_ok=True)
+            kopiera_utan_lankar(v_src, src_dir, dirs_exist_ok=True)
 
         # Bygget: skriv till sidan om och byt in, så appen aldrig står utan dist.
         staging = dist_dir + ".restore"
         shutil.rmtree(staging, ignore_errors=True)
-        shutil.copytree(v_dist, staging)
+        kopiera_utan_lankar(v_dist, staging)
         old = dist_dir + ".old"
         shutil.rmtree(old, ignore_errors=True)
         if os.path.isdir(dist_dir):

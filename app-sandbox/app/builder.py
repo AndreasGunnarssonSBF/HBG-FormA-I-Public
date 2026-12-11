@@ -50,6 +50,7 @@ from . import appcheck
 from . import codereview
 from . import depscan
 from . import obslog
+from . import versions
 from .config import settings
 
 
@@ -398,7 +399,7 @@ async def _bygg(
     job_id = uuid.uuid4().hex
     work = os.path.join(settings.buildwork_dir, job_id)
     try:
-        shutil.copytree(
+        versions.kopiera_utan_lankar(   # följ aldrig en länk i källkoden
             src_dir, work,
             ignore=shutil.ignore_patterns(
                 "node_modules", "dist", "build", "out", ".git", ".npm-cache",
@@ -427,6 +428,17 @@ async def _bygg(
                   "Byggtjansten (build-runner) kunde inte koras: " + str(e),
                   ["Internt fel i byggtjansten — bygget kunde inte startas. "
                    "Kontakta administrator om det aterkommer."])
+            return
+        # Allt i jobbkatalogen har byggboxen skrivit, där appens egen kod kört. Symboliska
+        # länkar därifrån skulle lösas upp HÄR (andra appars data, tjänstens miljö) när
+        # katalogen läses för felmeddelanden, granskning, depscan eller kopieras till utkastet.
+        # Ta bort dem innan något annat läser jobbkatalogen.
+        try:
+            if (n_lankar := versions.ta_bort_lankar(work)):
+                obslog.log_event("build", level="warn", app_id=project_id, stage="symlankar",
+                                 message=f"{n_lankar} symboliska länkar togs bort ur bygget")
+        except OSError as e:
+            _fail(job, project_id, "symlankar", "Kunde inte rensa bygget: " + str(e))
             return
         job["log"] += "\n\n--- build-runner ---\n" + (res.get("log") or "")
         stage = res.get("stage") or "build-runner"

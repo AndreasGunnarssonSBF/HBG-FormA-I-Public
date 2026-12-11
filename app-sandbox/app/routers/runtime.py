@@ -998,6 +998,15 @@ async def serve(project_id: str, path: str):
     return _servera_fran(project_id, _app_root(project_id), path)
 
 
+def _inom(root: str, full: str) -> bool:
+    """Ligger filen, med alla länkar upplösta, inom appens katalog?"""
+    rot_real = os.path.realpath(root)
+    try:
+        return os.path.commonpath([rot_real, os.path.realpath(full)]) == rot_real
+    except ValueError:   # olika enheter (Windows) = utanför
+        return False
+
+
 def _servera_fran(project_id: str, root: str, path: str, utkast_lage: bool = False):
     rel = os.path.normpath(path).lstrip("/") if path else ""
     if rel.startswith(".."):
@@ -1021,6 +1030,10 @@ def _servera_fran(project_id: str, root: str, path: str, utkast_lage: bool = Fal
                 "i FormA(I).</p>",
                 status_code=404,
             )
+    # Sista spärren mot symboliska länkar (bygget och kopiorna tar redan bort dem): en fil
+    # som pekar ut ur appens katalog serveras aldrig.
+    if not _inom(root, full):
+        raise HTTPException(status_code=404, detail="Finns inte.")
     csp = _csp_for(project_id)
     # Utkastet ska aldrig cachas: det byts vid varje bygge, och en gammal förhandsvisning
     # är precis den förvirring utkastläget finns för att ta bort.

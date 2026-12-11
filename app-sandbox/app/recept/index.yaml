@@ -1,0 +1,137 @@
+# =============================================================================
+#  Byggrecept för den lokala kodmodellen (beslut 2026-12-11).
+#  Recepten är skrivna i förväg och innehåller inga användardata. De läggs i
+#  byggprompten efter systemprompten när en beställning matchar en apptyp.
+#
+#  Matchning (lokal_lyft.valj_recept, LOKAL_RECEPT=true). `mallar` är bara en anteckning om
+#  vilka mallar receptet är skrivet för – koden läser den inte.
+#   2. Gemener, ersätt allt utom bokstäver/siffror med mellanslag, och
+#      räkna träffar mot HELA ord (ordgräns – aldrig delsträng; "boka" får inte
+#      träffa "bokashi"). Fraser med mellanslag matchas som hela fraser. Nyckelorden
+#      normaliseras på samma sätt (qr-kod → "qr kod", pdf:en → "pdf en").
+#      `starka` ger 3 poäng, `nyckelord` 1 poäng.
+#   3. Ta högst `max_recept` recept med minst `min_poang`, högst poäng först. Ett
+#      andra recept tas bara med om det har minst `andra_minst_andel` av ettans poäng
+#      (annars drar t.ex. "beslut/åtgärder" in formulärreceptet i ett AI-protokoll,
+#      och modellen bygger manuella fält i stället för AI-extraktion).
+#   4. Lägg alltid till `alltid`. Lägg till `ai` när ett valt recept har ai: true.
+#   5. Ingen träff: bara `alltid` (och `ai` om beställningen nämner "AI").
+#  Exakta mallar (utedagen, beccas-godbitar) byggs utan modell och behöver inget recept.
+#  Ordformerna är skrivna ut (grundform + vanliga böjningar) i stället för
+#  prefixmatchning, eftersom prefix ger falska träffar på svenska sammansättningar.
+# =============================================================================
+
+version: 1
+alltid: _gemensamt.md
+ai: _ai.md
+max_recept: 2
+min_poang: 3
+andra_minst_andel: 0.5
+
+recept:
+  - id: bokning
+    fil: bokning.md
+    ai: false
+    mallar: [resursbokning, vikarie-pusslet, onboarding-schema]
+    starka: [boka, bokar, bokat, bokning, bokningen, bokningar, bokningarna, bokningssystem,
+             resursbokning, lokalbokning, avboka, avbokning, kalender, kalendern, kalendervy,
+             veckovy, veckovyn, schema, schemat, schemaläggning, tidsbokning, krock, krockar, dubbelbokning]
+    nyckelord: [tid, tider, tiden, pass, passet, passen, vecka, veckan, veckor, datum, lokal, lokaler,
+                bil, bilar, utrustning, resurs, resurser, ledig, lediga, upptagen, upptaget, vikarie,
+                vikarier, bemanning, rum, möte, möten]
+
+  - id: formular-lista
+    fil: formular-lista.md
+    ai: false
+    mallar: [internt-formular, avvikelse-rapport, inventerings-loggen, overlamnings-loggen,
+             beslutslogg, ordlista, egenkontroll-checklista, riskmatris, faltanteckningar, dokumentarkiv]
+    starka: [formulär, formuläret, formulären, anmälan, anmälningar, anmälningarna, register,
+             registret, ärende, ärenden, ärendet, ärendelista, logg, loggen, loggbok, inventering,
+             inventera, avvikelse, avvikelser, tillbud, felanmälan, beställning, beställningar,
+             förfrågan, förfrågningar, checklista, checklistan, ordlista, begrepp]
+    nyckelord: [lista, listan, listor, skicka in, skickar in, inskickade, lämna in, spara, sparas,
+                status, kategori, kategorier, handläggare, ansökan, ansökningar, rapport, rapportera,
+                anteckning, anteckningar, åtgärd, åtgärder, beslut, besluten, uppföljning]
+
+  - id: enkat
+    fil: enkat.md
+    ai: false
+    mallar: [enkat, saker-enkat]
+    starka: [enkät, enkäten, enkäter, enkätsvar, undersökning, undersökningen, återkoppling,
+             utvärdering, utvärderingen, utvärdera, omröstning, rösta, röstning, frågeformulär,
+             kursutvärdering, medarbetarenkät, nöjdhet]
+    nyckelord: [fråga, frågor, frågorna, svar, svaren, svarsalternativ, flerval, fritext, betyg,
+                skala, sammanställning, sammanställ, sammanställa, resultat, resultatet, anonym, anonymt]
+
+  - id: dashboard
+    fil: dashboard.md
+    ai: false
+    mallar: [dashboard, fastighets-sammanstallare]
+    starka: [dashboard, dashboarden, instrumentpanel, nyckeltal, nyckeltalen, diagram, diagrammet,
+             diagrammen, graf, grafer, stapeldiagram, linjediagram, cirkeldiagram, statistik,
+             statistiken, kpi, kpi:er, översiktsvy, uppföljningsvy]
+    nyckelord: [översikt, översikten, trend, trender, siffror, antal, summa, per månad, per kategori,
+                filtrera, filter, jämför, jämförelse, rapport, visualisera, visualisering, testdata]
+
+  - id: ai-omskrivning
+    fil: ai-omskrivning.md
+    ai: true
+    mallar: [klarsprak-agent, klarsprak-oversattare, utkasts-agent, epost-svar, sammanfattningsagent,
+             veckobrevs-fixaren, atgardsprogram-generator]
+    starka: [klarspråk, klarspråket, skriv om, skriva om, skriver om, omskrivning, förenkla, förenklar, översätt,
+             översätta, översättning, utkast, utkastet, mejlsvar, e-postsvar, svarsförslag,
+             veckobrev, korrektur, språkgranska]
+    nyckelord: [sammanfatta, sammanfattar, sammanfattning, sammanfattningen, ai, text, texten, texter, ton, tonen, målgrupp, lättläst, enkel svenska, byråkratisk,
+                myndighetsspråk, split view, split-view, kopiera, mejl, brev, nyhetsbrev]
+
+  - id: ai-strukturering
+    fil: ai-strukturering.md
+    ai: true
+    mallar: [triage-agent, motesprotokoll-stadare, arendeklareraren, samrads-analysator,
+             bistands-assistent, data-tvattmaskin, planner-forberedare]
+    starka: [triage, triagera, kategorisera, kategoriserar, kategorisering, klassificera,
+             klassificering, prioritera, prioritering, protokoll, protokollet, mötesprotokoll,
+             närvarande, extrahera, extraherar, plocka ut, strukturera, strukturerar,
+             strukturering, tolka, analysera, analysator, sortera synpunkter]
+    nyckelord: [ai, anteckningar, anteckningarna, beslut, åtgärder, prioritet, kategori, motivering,
+                synpunkt, synpunkter, inkommande, rader, taggar, fält, json, sammanställ, tema, teman]
+
+  - id: dokument-fragor
+    fil: dokument-fragor.md
+    ai: true
+    mallar: [dokument-qa, kunskapsbank]
+    starka: [pdf, pdf:en, pdf:er, rag, embeddings, embedding, kunskapsbank, kunskapsbanken,
+             dokumentfrågor, fråga dokumentet, fråga dokument, frågor till dokument, chatta med,
+             inskannad, inskannade, ocr]
+    nyckelord: [dokument, dokumentet, dokumenten, handling, handlingar, riktlinje, riktlinjer,
+                policy, policyn, rutin, rutiner, sida, sidor, källa, källor, källhänvisning, sök, söka]
+
+  - id: ljud-transkript
+    fil: ljud-transkript.md
+    ai: true
+    mallar: [motes-ai]
+    starka: [transkribera, transkriberar, transkribering, transkript, transkriptet, ljudfil,
+             ljudfiler, inspelning, inspelningen, inspelat, diktera, diktering, whisper, tal till text,
+             ljud, videofil, mötesinspelning]
+    nyckelord: [möte, mötet, möten, intervju, intervjuer, mp3, wav, m4a, tidsstämplar, tidsstämpel,
+                sammanfattning, protokoll, beslut, åtgärder]
+
+  - id: verktyg-webblasare
+    fil: verktyg-webblasare.md
+    ai: false
+    mallar: [qr-generator, tillganglighet-checklista]
+    starka: [qr, qr-kod, qr-koder, qr-koden, qrkod, streckkod, räknare, kalkylator, beräkna,
+             räkna ut, konvertera, konverterare, omvandla, generator, generera, csv, excel-fil,
+             tvätta data, timer, nedräkning, slumpa, lottning]
+    nyckelord: [verktyg, skylt, skyltar, utskrift, skriv ut, ladda ner, png, länk, offline,
+                webbläsaren, fil, filer, import, export, exportera]
+
+  - id: infosida
+    fil: infosida.md
+    ai: false
+    mallar: [infosida]
+    starka: [informationssida, infosida, informationssidan, landningssida, webbsida, hemsida,
+             presentationssida, kampanjsida, faq, vanliga frågor, kontaktuppgifter,
+             kontaktinformation]
+    nyckelord: [information, informera, sida, sidan, presentera, presentation, bildsektion, bilder,
+                rubrik, kontakt, kontakta, om oss, öppettider, evenemang, nyhet, nyheter]

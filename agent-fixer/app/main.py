@@ -127,8 +127,13 @@ def set_status(rid: str, *, stage: str | None = None, result: str | None = None,
 
 
 def _identity(x_auth: str | None, cf: str | None) -> str:
-    # Läs BÅDA headrarna (som /me + delning): forma-hosten routas direkt via Traefik.
-    return ((x_auth or cf or "").strip().lower())
+    """Den inloggade: BARA X-Auth-Request-Email (oauth2-proxy via sso-headers, efter att
+    strip-identity tömt klientens värde). `cf` ignoreras (2026-12-11, samma skäl som
+    F-SAK-01/02/03 i app-sandbox, policy och training): Cloudflare Access används inte
+    sedan 2026-09-04, så Cf-Access-headern kan bara komma från klienten själv. Parametern
+    står kvar för att anroparna inte ska behöva ändras."""
+    del cf
+    return (x_auth or "").strip().lower()
 
 
 @app.get("/health")
@@ -265,13 +270,37 @@ async def list_signals(
         con.close()
 
 
+def _far_se_arende(row, user: str) -> bool:
+    """Samma regel som listningen (/reports): anmälaren, den i "Gäller användare",
+    automatiska ärenden (ingen anmälare, sanerade), och admins (supportkön)."""
+    if not user:
+        return False
+    if user in ((row["user_email"] or "").lower(), (row["for_email"] or "").lower()):
+        return True
+    if row["source"] == "auto":
+        return True
+    return _ar_admin(user)
+
+
 @app.get("/report/{rid}")
-async def get_report(rid: str) -> JSONResponse:
+async def get_report(
+    rid: str,
+    x_auth_request_email: str | None = Header(default=None),
+    cf_access_authenticated_user_email: str | None = Header(default=None),
+) -> JSONResponse:
+    user = _identity(x_auth_request_email, cf_access_authenticated_user_email)
     con = _db()
     row = con.execute("SELECT * FROM reports WHERE id=?", (rid,)).fetchone(); con.close()
-    if not row:
+    # 404 (inte 401/403) även när man inte får se ärendet: svaret ska inte avslöja att id:t finns.
+    if not row or not _far_se_arende(row, user):
         raise HTTPException(status_code=404, detail="Anmälan finns inte.")
+    # Bilagornas sökvägar på servern lämnas inte ut (samma som listningen): bara antalet.
+    # Analysen och worktree läser sökvägarna ur databasen, inte ur det här svaret.
     d = dict(row); d.pop("image_path", None)
+    try:
+        d["antal_bilagor"] = len(json.loads(d.pop("bilagor", None) or "[]"))
+    except ValueError:
+        d["antal_bilagor"] = 0
     d["stages"] = STAGES
     return JSONResponse(d)
 

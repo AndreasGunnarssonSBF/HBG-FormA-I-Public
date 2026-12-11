@@ -66,7 +66,7 @@ services:
   traefik:
     # Kodgenomgången 2026-11-21 (F-DRI-02): kom inte upp själv efter omstart av värden.
     restart: unless-stopped
-    image: traefik:v3.7.19@sha256:a6c0194dda77bcb804824580f36fa7edc56e315b1acfe933366c8b52844a78a4
+    image: traefik:v3.7.21@sha256:8771d62653c04d3de87c50268eae1a37506c4b3e70fa7a16cd2bfb5e45c38ee3
     environment:
       # Docker 29.x kräver Docker-API >= 1.40. Traefik v3.5 bundlar en nyare
       # Docker-klient som förhandlar rätt (v3.1 fastnade på 1.24 -> inga routrar).
@@ -517,6 +517,9 @@ services:
       # genom plattformens enda mejlvag (policy/app/mail.py).
       FORMAI_NOTIFY_KEY: "${NOTIFY_TOKEN:-}"
       N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"   # tillåt $env i uttryck (gateway-noden)
+      # Communitynoder = npm-paket som n8n installerar och kör med flödenas $env (gateway- och
+      # notis-nyckeln). Inga används (nodes/package.json tom 2026-12-10); n8n:s standard är på.
+      N8N_COMMUNITY_PACKAGES_ENABLED: "false"
     volumes:
       - n8ndata:/home/node/.n8n
     networks: [formai-net]
@@ -563,6 +566,9 @@ services:
       # 262k (modellens maxfönster) kräver ett större kort (L40S 48 GB / A100 80 GB).
       OLLAMA_FLASH_ATTENTION: "1"
       OLLAMA_KV_CACHE_TYPE: "q8_0"
+      # Samtidiga förfrågningar per modell (2026-12-10). 1 = en i taget, som tidigare (L4 24 GB har inte plats
+      # för fler 65k-kontexter). KV-cachen växer med antalet; på ett kort med 96 GB sätts värdet i .env.
+      OLLAMA_NUM_PARALLEL: "${OLLAMA_NUM_PARALLEL:-1}"
     volumes:
       - ollama:/root/.ollama
     networks: [formai-net]
@@ -751,6 +757,9 @@ services:
       BUILD_MEM: "4g"
       BUILD_CPUS: "2"
       VENDOR_HOST_DIR: "${VENDOR_HOST_DIR:-/opt/formai/vendor}"
+      # Karenstid (2026-12-11): npm installerar bara versioner som är minst så många dagar gamla
+      # (npm_config_before). Skydd mot kapade paketversioner, även indirekta. 0 = av.
+      BUILD_NPM_KARENS_DAGAR: "${BUILD_NPM_KARENS_DAGAR:-7}"
       # Serverfunktioner (2026-11-22): mallen för forma-fn-<hex> (vakt.mall_fn). Samma värden
       # som build-runners FN_*. Imagen byggs separat: docker build -t forma-fnbox:local ./build-runner/fnbox
       FN_IMAGE: "forma-fnbox:local"
@@ -915,6 +924,23 @@ services:
       # hårdvaran: 6 vCPU, varje byggcontainer får `--cpus 2`, och ollama tar ~3 kärnor
       # medan den genererar. Höj vid uppskalning — ingen kodändring behövs.
       BUILD_CONCURRENCY: "${BUILD_CONCURRENCY:-2}"
+      # Köplatser framför den lokala modellen (formai-coder) i generate.py. Följer ollamas platser,
+      # så att FormA(I) aldrig släpper fram fler byggen än modellservern tar emot samtidigt.
+      # Byts modellservern mot vLLM (kontinuerlig batchning): sätt LOCAL_MODEL_CONCURRENCY
+      # separat i .env. Utan raden här var kön låst till 1 oavsett server (modellprovet).
+      LOCAL_MODEL_CONCURRENCY: "${LOCAL_MODEL_CONCURRENCY:-${OLLAMA_NUM_PARALLEL:-1}}"
+      # Hjälp till den lokala byggmodellen (lokal_lyft.py, beslut 2026-12-11). Allt av som standard,
+      # och av = samma värden som config.py har utan raderna. Ja/nej-värdena får default "false":
+      # en tom sträng går inte att tolka som bool och skulle stoppa app-sandbox vid start.
+      # Beskrivning: app-sandbox/app/lokal_lyft.py (inställningarna) och kodkoll.py/sprakkoll.py.
+      LOKAL_RECEPT: "${LOKAL_RECEPT:-false}"
+      LOKAL_GRANSKNING: "${LOKAL_GRANSKNING:-false}"
+      LOKAL_KODKOLL: "${LOKAL_KODKOLL:-false}"
+      LOKAL_SPRAKKOLL: "${LOKAL_SPRAKKOLL:-false}"
+      LOKAL_PLANERING: "${LOKAL_PLANERING:-}"
+      LOKAL_TILLAGG: "${LOKAL_TILLAGG:-false}"
+      LOKAL_BYGG_SAMPLING: "${LOKAL_BYGG_SAMPLING:-}"
+      LOKAL_BYGG_RESONEMANG: "${LOKAL_BYGG_RESONEMANG:-}"
       BUILD_RUNNER_URL: "http://build-runner:8099"
       BUILD_RUNNER_TOKEN: "${BUILD_RUNNER_TOKEN}"
       BUILDWORK_DIR: /buildwork

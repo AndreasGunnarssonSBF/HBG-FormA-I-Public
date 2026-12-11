@@ -95,6 +95,23 @@ def test_images_slapper_igenom_neutral_prompt(monkeypatch):
     assert svar["disclosure"], "AI-märkningen måste följa med till klienten"
 
 
+def test_images_kostnaden_bokas_pa_sso_identiteten(monkeypatch):
+    """Kostnaden följer den inloggade (X-Auth-Request-Email), aldrig Cf-Access-headern,
+    som bara kan komma från klienten sedan Cloudflare Access kopplades bort."""
+    bokad = []
+
+    async def _fusk(prompt, size="1024x1024", n=1, user_email=None):
+        bokad.append(user_email)
+        return {"data": [{"b64_json": "AAAA"}]}
+
+    monkeypatch.setattr(core.gateway, "generate_image", _fusk)
+    asyncio.run(core.images(core.ImageReq(prompt=NEUTRAL), x_auth_request_email="nagon@exempelby.se",
+                            cf_access_authenticated_user_email="annan@exempelby.se"))
+    asyncio.run(core.images(core.ImageReq(prompt=NEUTRAL), x_auth_request_email=None,
+                            cf_access_authenticated_user_email="annan@exempelby.se"))
+    assert bokad == ["nagon@exempelby.se", None]
+
+
 def test_images_ar_stangd_nar_funktionen_ar_avstangd(monkeypatch):
     """Bildläget i promptrutan anropar /images direkt — grinden måste sitta här."""
     monkeypatch.setattr(core.gateway, "generate_image", None)  # får inte nås

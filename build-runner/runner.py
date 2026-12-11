@@ -88,6 +88,8 @@ def build(req: Req, authorization: str = Header("")):
         # npm-proxy. Speglar vaktens mall, som är den som gäller.
         "-e", "npm_config_registry=https://registry.npmjs.org/",
         "-e", f"npm_config_https_proxy={NPM_PROXY}", "-e", f"npm_config_proxy={NPM_PROXY}",
+        # Karenstiden (npm_config_before, BUILD_NPM_KARENS_DAGAR) sätts av vaktens mall, som
+        # bygger hela konfigurationen själv; den räknas per bygge och speglas inte här.
         # Non-root + read-only rootfs: Chromium/Playwright behöver skrivbar HOME (tmpfs)
         # och en världsläsbar browser-sökväg (bakad i imagen). Se Plan_F40 Fynd #3.
         "-e", "HOME=/tmp",

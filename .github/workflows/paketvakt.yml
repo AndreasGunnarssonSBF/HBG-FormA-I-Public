@@ -1,0 +1,28 @@
+# Paketvakten: vid varje push och PR spärras riktiga id, publika IP-adresser och personmejl
+# (tools/skanna_paketet.py). Organisationens egna namn, domäner och medarbetarnamn läggs som
+# Actions-hemligheten PAKETVAKT_MONSTER (ett reguljärt uttryck) – då står de varken i repot
+# eller i loggen. Utan hemligheten körs de allmänna mönstren. Hemligheten följer inte med till
+# PR:er från forkar; de skannas med de allmänna mönstren.
+name: Paketvakt
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  skanna:
+    name: Paketvakt – id, IP-adresser och personmejl
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Skanna repot
+        shell: bash
+        env:
+          PAKETVAKT_MONSTER: ${{ secrets.PAKETVAKT_MONSTER }}
+        run: python3 tools/skanna_paketet.py

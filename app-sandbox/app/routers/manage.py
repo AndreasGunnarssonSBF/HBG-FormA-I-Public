@@ -69,7 +69,8 @@ async def deploy(
     await _krav_agarratt(x_admin_key, x_auth_request_email, project_id)
     prov = await hd.provision(project_id)
     rec = reg.upsert(project_id, title or project_id, prov.get("project_key"),
-                     owner_email=_agare_vid_bygge(project_id, owner_email or x_auth_request_email))
+                     owner_email=_agare_vid_bygge(project_id, await _begard_agare(
+                         project_id, owner_email, x_auth_request_email)))
     return {"app": _public(rec), "url": f"{settings.base_path}/{rec['project_id']}/"}
 
 
@@ -220,6 +221,8 @@ def _write_source(project_id: str, files: list[PublishFile]) -> int:
         obslog.log_event("build", level="warn", app_id=project_id, stage="datafil-skyddad",
                          message=f"datafiler behölls (nya versionen < 20 %): {', '.join(skyddade)}")
 
+    # Ett bygge av appen som står i förkontrollen granskar då om sin kopia (builder.py).
+    builder.kalla_skriven(project_id)
     # Rensa allt UTOM node_modules (cache), skriv sedan ny källkod.
     for name in os.listdir(root):
         if name == "node_modules":
@@ -379,6 +382,28 @@ def _agare_vid_bygge(project_id: str, onskad: str | None) -> str | None:
     """Ägaren ändras inte av ett bygge. None behåller den som står i registret, annars hade en
     administratörs supportbygge tyst gjort administratören till ägare."""
     return None if (reg.get(project_id) or {}).get("owner_email") else onskad
+
+
+async def _begard_agare(project_id: str, begard: str | None, inloggad: str | None) -> str | None:
+    """Vem en NY app får som ägare: den inloggade. Ett annat `owner_email` i kroppen godtas
+    bara från en admin (stödbygge åt en kollega). Annars ignoreras det tyst och loggas, så
+    att anropet inte bryts. Utan kontrollen kunde vem som helst skapa en app med en annans
+    e-post som ägare och få den att synas i den personens Mina appar (2026-12-11).
+
+    Utan identitet i headern (internt service-anrop med nyckeln) gäller kroppen som förr.
+    En befintlig app med ägare påverkas inte – `_agare_vid_bygge` behåller den ändå."""
+    mail = _norm_email(inloggad)
+    onskad = _norm_email(begard)
+    if not mail or not onskad or onskad == mail:
+        return begard or inloggad
+    if (reg.get(project_id) or {}).get("owner_email"):
+        return begard  # ägaren står kvar oavsett; ingen admin-fråga behövs
+    if await policy_client.is_admin(mail):
+        return begard
+    obslog.log_event("build", level="warn", app_id=project_id, user=mail, stage="agare-ignorerad",
+                     message="owner_email i anropet skilde sig från den inloggade; "
+                             "den inloggade blev ägare")
+    return inloggad
 
 
 def _titel_vid_bygge(project_id: str, onskad: str | None) -> str:
@@ -555,7 +580,8 @@ async def publish_files(
         project_key = None
     titel = _titel_vid_bygge(project_id, body.title)
     rec = reg.upsert(project_id, titel, project_key,
-                     owner_email=_agare_vid_bygge(project_id, body.owner_email or x_auth_request_email))
+                     owner_email=_agare_vid_bygge(project_id, await _begard_agare(
+                         project_id, body.owner_email, x_auth_request_email)))
     # F-11: tvinga fram dataklassning + '## Översikt' serverside (best-effort, blockerar aldrig).
     await policy_client.classify_app(project_id, titel, body.description, body.summary)
     return {
@@ -591,7 +617,7 @@ async def build_app_endpoint(
         raise HTTPException(status_code=422, detail=rod_linje)
     n = _write_source(project_id, body.files)
     title = _titel_vid_bygge(project_id, body.title)
-    owner = body.owner_email or x_auth_request_email
+    owner = await _begard_agare(project_id, body.owner_email, x_auth_request_email)
     # Skapa öppen lane: avgör SERVERSIDE om appen faktiskt är öppen (klassningsgrinden
     # bouncar persondata tillbaka). Styr både förkontrollen (släpper allowlistade embeds)
     # och project.md-klassen (som i sin tur avgör app-CSP:n vid servering). Fail-safe → säker.

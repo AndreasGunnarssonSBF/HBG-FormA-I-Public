@@ -70,6 +70,20 @@ for rot, _, filer in os.walk(src):
         b = os.path.join(tmp, os.path.relpath(a, src))
         os.makedirs(os.path.dirname(b), exist_ok=True)
         shutil.copy2(a, b)
+# 3) Ägare och rättigheter som i volymen (2026-12-10). copy2 och backup-API:t skriver som root,
+#    och utan detta blev allt root:root i arkivet. Efter en återställning kunde app-sandbox
+#    (uid 1000) då inte skriva i /apps (första riktiga återställningen, testservern).
+import stat
+for rot, mappar, filer in os.walk(src):
+    for n in [""] + mappar + filer:
+        a = os.path.join(rot, n) if n else rot
+        b = os.path.join(tmp, os.path.relpath(a, src))
+        if not os.path.lexists(b):
+            continue
+        s = os.lstat(a)
+        os.chown(b, s.st_uid, s.st_gid, follow_symlinks=False)
+        if not stat.S_ISLNK(s.st_mode):
+            os.chmod(b, stat.S_IMODE(s.st_mode))
 with tarfile.open(dst, "w:gz") as t:
     t.add(tmp, arcname=".")
 print(f"  {len(klara)} SQLite-databaser via backup-API")

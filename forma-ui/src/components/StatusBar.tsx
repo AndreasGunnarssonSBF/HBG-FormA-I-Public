@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Loader2, CheckCircle2, AlertCircle, Circle } from 'lucide-react';
+import { stegRubrik, type GenSteg } from '../lib/gensteg';
 
 // Synlig statusbar så användaren ALLTID ser vad som händer — under genereringen (AI:n
 // skriver filer) OCH under bygget ("Kör på server" pollar i upp till 7,5 min och kändes
@@ -11,6 +12,8 @@ type Props = {
   fileCount: number;
   model?: string;
   buildMsg?: string;
+  // Planen före koden / kontrollen efter (organisationens egen modell). Se lib/gensteg.ts.
+  steg?: GenSteg;
   published: boolean;
   // Utkastläget: finns det byggda ändringar som kollegorna inte ser än?
   opublicerat?: boolean;
@@ -31,6 +34,10 @@ function derivePhase(p: Props, secs: number): Phase {
     return { key: 'build', label: base, detail: `${detail}${secs ? ` · ${secs}s` : ''}`, tone: 'active' };
   }
   if (p.status === 'generating') {
+    const stegLabel = stegRubrik(p.steg ?? null);
+    if (stegLabel && p.steg) {
+      return { key: 'gen', label: stegLabel, detail: p.steg.text, tone: 'active' };
+    }
     const writing = p.fileCount > 0;
     return {
       key: 'gen',

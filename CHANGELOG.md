@@ -3,6 +3,31 @@
 Varje version som publiceras här får en post: vad som är nytt, vad som ändrats, vad den som
 uppdaterar måste göra. Säkerhetsrättningar märks **Säkerhet**.
 
+## 1.0.7 – identitet, behörighet och skydd mot skadliga paket
+
+- **Säkerhet – identiteten kommer bara från inloggningen:** felfixaren, automationsgrinden, bildkostnaden
+  och appars AI-kostnad läste på några ställen identiteten ur en header som anroparen själv kunde sätta.
+  Nu används bara `X-Auth-Request-Email` från oauth2-proxy. Ändrat i `agent-fixer/app/main.py`,
+  `policy/app/routers/automation.py`, `policy/app/routers/core.py` och `app-sandbox/app/routers/runtime.py`.
+- **Säkerhet – en ny app får den inloggade som ägare,** inte `owner_email` ur anropet. Tidigare gick det
+  att skapa en app i någon annans namn (`app-sandbox/app/routers/manage.py`).
+- **Säkerhet – felfixarens ärenden:** `GET /report/{id}` visar ärendet bara för anmälaren, de som ärendet
+  gäller, administratörer och automatiska ärenden, och bilagornas sökvägar lämnas inte ut.
+- **Säkerhet – skydd mot skadliga och påhittade npm-paket i bygget:** paketnamn som liknar ett känt paket
+  byts mot det riktiga, paket utanför tillåtlistan som är yngre än 90 dagar stoppas, npm-alias och
+  optional-, peer-, overrides- och workspaces-fälten kontrolleras, låsfilens paketadresser prövas och
+  byggboxen installerar bara versioner som är minst 7 dagar gamla (karenstid). Förkontrollen görs på
+  samma kopia som byggs, så koden kan inte bytas mellan kontroll och bygge.
+- **Härdning:** n8n körs med communitynoder avstängda (`N8N_COMMUNITY_PACKAGES_ENABLED=false`).
+- **Nytt, av som standard – hjälp för den lokala kodmodellen** (app-sandbox): byggrecept per apptyp,
+  en lokal kodkontroll och en språkkontroll av appens text, med flera. Inget lämnar servern. I vårt prov
+  gav `LOKAL_RECEPT=true` och `LOKAL_KODKOLL=true` fler appar som byggdes på första försöket och högre
+  kodbetyg. Se `env.example` (avsnittet om den lokala kodmodellen). app-sandbox-imagen får ordlistorna
+  `hunspell-sv` och `hunspell-en-us`.
+- **Uppdatera:** hämta versionen och bygg om `app-sandbox`, `policy`, `agent-fixer` och byggboxen
+  (`docker compose up -d --build app-sandbox policy agent-fixer` med era compose-filer och
+  `docker build -t forma-buildbox:local build-runner/buildbox`). Befintliga appar påverkas inte.
+
 ## 1.0.6 – symboliska länkar i bygget
 
 - **Säkerhet:** app-sandbox följer inte längre symboliska länkar ur bygget. Appens egen kod körs

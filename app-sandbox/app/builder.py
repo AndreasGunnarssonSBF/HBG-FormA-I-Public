@@ -116,6 +116,36 @@ def _fail(job: dict, project_id: str, stage: str, error: str, errors: list[str] 
 # project_id -> jobbtillstånd. In-memory (en uvicorn-process) räcker för piloten.
 _jobs: dict[str, dict] = {}
 
+# ---- Det som granskas är det som byggs (skanning 2026-12-11) ----------------
+# POST /apps/{id}/build skriver källkoden INNAN start_build ser att ett bygge redan pågår,
+# och jobbkopian tas först efter kön (_bygg). Ett andra POST medan förkontrollen körde eller
+# bygget köade bytte alltså package.json efter förkontrollen. Det senaste POST:et ska fortsatt
+# byggas (källa och utkast ska inte glida isär), så kopian tas kvar efter kön. Men räknaren
+# nedan (manage._write_source räknar upp) läses före förkontrollen; har den ändrats när kopian
+# tagits granskas kopian – det som faktiskt byggs – innan bygget fortsätter.
+# Vanliga byggen märker inget: förkontrollen körs en gång, som förut, på källkatalogen, så
+# dess lagningar hamnar kvar i källkoden och versionshistoriken.
+_kallskrivningar: dict[str, int] = {}
+
+_STEGA_INTE = shutil.ignore_patterns(
+    "node_modules", "dist", "build", "out", ".git", ".npm-cache",
+    depscan.AUDIT_FIL)   # T-2: bara byggboxen får skriva audit-rapporten
+
+
+def kalla_skriven(project_id: str) -> None:
+    """Anropas varje gång appens källkatalog skrivs om (manage._write_source)."""
+    _kallskrivningar[project_id] = _kallskrivningar.get(project_id, 0) + 1
+
+
+def _stega(src_dir: str) -> tuple[str, str]:
+    """Stega ENBART den här appens källkod till en färsk buildwork-katalog (egen volym).
+    Byggcontainern ser därmed aldrig projekt-volymen / andra appar. node_modules/dist
+    utesluts — buildboxen gör en ren install. Returnerar (job_id, katalog)."""
+    job_id = uuid.uuid4().hex
+    work = os.path.join(settings.buildwork_dir, job_id)
+    versions.kopiera_utan_lankar(src_dir, work, ignore=_STEGA_INTE)   # följ aldrig en länk
+    return job_id, work
+
 
 def job_status(project_id: str) -> dict | None:
     j = _jobs.get(project_id)
@@ -349,6 +379,7 @@ async def _do_build(
     #    tillbaka till modellen av klienten (reparationsloop), inte till slutanvändaren.
     #    open_lane (Skapa) → embeds mot allowlistade domäner släpps igenom i förkontrollen.
     job["stage"] = "preflight"
+    skrivning = _kallskrivningar.get(project_id, 0)
     rep = await appcheck.preflight(src_dir, open_lane=open_lane, serverfunktioner=serverfunktioner)
     job["log"] = rep.text()
     if not rep.ok():
@@ -376,7 +407,8 @@ async def _do_build(
                                  f"(tak {BUILD_CONCURRENCY})")
     _byggstart = time.time()
     try:
-        await _bygg(job, project_id, src_dir, on_done, open_lane, serverfunktioner)
+        await _bygg(job, project_id, src_dir, on_done, open_lane, serverfunktioner,
+                    skrivning=skrivning)
     finally:
         _byggtider.append(time.time() - _byggstart)
         _semafor().release()
@@ -389,25 +421,35 @@ async def _bygg(
     on_done: Callable[[str], Awaitable[str]],
     open_lane: bool = False,
     serverfunktioner: bool = False,
+    skrivning: int | None = None,
 ) -> None:
     """Själva bygget — körs med en köplats i handen. `serverfunktioner` = ägaren har
-    funktionen påslagen: server/ syntaxkontrolleras i buildbox, granskas och följer med."""
-    # 1) Stega ENBART den här appens källkod till en färsk buildwork-katalog (egen
-    #    volym). Byggcontainern ser därmed aldrig projekt-volymen / andra appar.
-    #    node_modules/dist utesluts — buildboxen gör en ren install (annars skulle
-    #    en stale cache från gamla flödet följa med och blåsa upp kopian).
-    job_id = uuid.uuid4().hex
-    work = os.path.join(settings.buildwork_dir, job_id)
+    funktionen påslagen: server/ syntaxkontrolleras i buildbox, granskas och följer med.
+    `skrivning` = källkodsräknaren när förkontrollen startade (_do_build); har källkoden
+    skrivits om sedan dess granskas jobbkopian innan den byggs."""
+    # 1) Jobbkopian: ENBART den här appens källkod i en färsk buildwork-katalog (_stega).
     try:
-        versions.kopiera_utan_lankar(   # följ aldrig en länk i källkoden
-            src_dir, work,
-            ignore=shutil.ignore_patterns(
-                "node_modules", "dist", "build", "out", ".git", ".npm-cache",
-                depscan.AUDIT_FIL),   # T-2: bara byggboxen får skriva audit-rapporten
-        )
+        job_id, work = _stega(src_dir)
     except Exception as e:  # noqa: BLE001
         _fail(job, project_id, "stage-source", "Kunde inte forbereda bygget (steg kallkod): " + str(e))
         return
+    # Direkt efter kopieringen, utan await emellan: skrevs källkoden om under förkontrollen
+    # eller kön är kopian inte granskad. Granska den – det är den som byggs.
+    if skrivning is not None and _kallskrivningar.get(project_id, 0) != skrivning:
+        obslog.log_event("build", level="warn", app_id=project_id, stage="preflight",
+                         message="källkoden skrevs om efter förkontrollen; jobbkopian granskas")
+        job["stage"] = "preflight"
+        try:
+            rep = await appcheck.preflight(work, open_lane=open_lane, serverfunktioner=serverfunktioner)
+        except BaseException:
+            shutil.rmtree(work, ignore_errors=True)
+            raise
+        job["log"] = rep.text()
+        if not rep.ok():
+            shutil.rmtree(work, ignore_errors=True)
+            _fail(job, project_id, "preflight", "Forkontrollen underkande appen — se fellistan.",
+                  list(rep.errors))
+            return
     if serverfunktioner:
         # Märket säger åt build.sh att syntaxkontrollera server/*.js (se buildbox/build.sh).
         # Utan märket rörs en app med en egen server/-katalog (t.ex. en AI Studio-export) inte.

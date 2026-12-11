@@ -147,3 +147,24 @@ def test_funktionsmallen_vagrar_konstigt_jobbid():
         vakt.mall_fn("../../etc")
     with pytest.raises(ValueError):
         vakt.mall_fn(JOB + " --allow-all")
+
+
+def test_karenstid_satts_per_bygge(monkeypatch):
+    """Karenstid (2026-12-11): npm installerar bara versioner som legat minst KARENS_DAGAR i
+    registret. Miljövariabeln går före en .npmrc i appen, så appen kan inte stänga av den."""
+    from datetime import datetime, timezone
+    monkeypatch.setattr(vakt, "KARENS_DAGAR", 7)
+    nu = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    assert vakt.karens_env(nu) == ["npm_config_before=2026-12-04T12:00:00Z"]
+    assert any(e.startswith("npm_config_before=") for e in vakt.mall(JOB)["Env"])
+    assert vakt.KARENS_DAGAR == 7
+
+
+def test_karenstid_kan_stangas_av(monkeypatch):
+    monkeypatch.setattr(vakt, "KARENS_DAGAR", 0)
+    assert vakt.karens_env() == []
+    assert not any(e.startswith("npm_config_before=") for e in vakt.mall(JOB)["Env"])
+
+
+def test_funktionsmallen_har_ingen_karenstid():
+    assert not any(e.startswith("npm_config_before=") for e in vakt.mall_fn(JOB)["Env"])

@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from datetime import datetime, timedelta, timezone
 
 from aiohttp import ClientSession, ClientTimeout, UnixConnector, web
 from aiohttp.client_exceptions import ClientConnectionResetError
@@ -44,6 +45,12 @@ VENDOR = os.environ.get("VENDOR_HOST_DIR", "").strip()
 # någon annanstans nekar proxyn, och direktvägen finns inte, så bygget faller i stället
 # för att läcka. Bara npm får proxyn: Chromium i rök-testet ska inte nå ut alls.
 NPM_PROXY = os.environ.get("NPM_PROXY", "http://npm-proxy:3128")
+# Karenstid (beslut 2026-12-11): npm installerar bara versioner som legat i registret minst
+# så här många dagar (npm_config_before). Skyddar mot kapade versioner av riktiga paket – också
+# indirekta beroenden, som förkontrollen inte ser. Sådana versioner (chalk/debug i september 2025,
+# maskarna "Shai-Hulud") brukar tas bort inom timmar till dagar. Vanliga versionsspann (^18.3.1)
+# löses till den nyaste version som är tillräckligt gammal. 0 = av.
+KARENS_DAGAR = int(os.environ.get("BUILD_NPM_KARENS_DAGAR", "7") or 0)
 
 FN_IMAGE = os.environ.get("FN_IMAGE", "forma-fnbox:local")
 FN_NET = os.environ.get("FN_NET", "formai_fn-net")
@@ -71,6 +78,14 @@ def sokvag(path: str) -> str:
     """/v1.44/containers/create → /containers/create"""
     m = VERSION.match(path)
     return m.group(1) if m else path
+
+
+def karens_env(nu: datetime | None = None) -> list[str]:
+    """npm_config_before för karenstiden; tom lista när den är av. Räknas per bygge."""
+    if KARENS_DAGAR <= 0:
+        return []
+    grans = (nu or datetime.now(timezone.utc)) - timedelta(days=KARENS_DAGAR)
+    return [f"npm_config_before={grans.strftime('%Y-%m-%dT%H:%M:%SZ')}"]
 
 
 def mall(job: str) -> dict:
@@ -102,6 +117,7 @@ def mall(job: str) -> dict:
             "HOME=/tmp", "PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers",
             "npm_config_registry=https://registry.npmjs.org/",
             f"npm_config_https_proxy={NPM_PROXY}", f"npm_config_proxy={NPM_PROXY}",
+            *karens_env(),
         ],
         "AttachStdin": False, "AttachStdout": False, "AttachStderr": False,
         "Tty": False, "OpenStdin": False,

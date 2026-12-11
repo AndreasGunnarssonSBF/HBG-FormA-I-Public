@@ -9,11 +9,15 @@ Detta är hemvisten för det bolt.diy gjorde i frontend/api.chat.ts, nu serversi
   4) Parsning av modellens <boltAction type="file">-block → fil-events.
 
 Frontend (forma-ui) konsumerar SSE: rader 'data: {json}\\n\\n' med fälten
-  {type:'start'|'queue'|'token'|'file'|'done'|'error', ...}.
+  {type:'start'|'queue'|'steg'|'token'|'file'|'done'|'error', ...}.
 
 'queue' skickas BARA när man står och väntar på den lokala modellen (se
 _vanta_pa_lokal_modell). En klient som inte känner till typen kan ignorera den —
 händelsen är rent informativ och följs alltid av 'start'.
+
+'steg' ({steg:'planerar'|'granskar', text}) skickas när den lokala modellen gör ett extra
+steg utan token-ström (byggplanen efter 'start', granskningen efter koden; lokal_lyft.py).
+Också rent informativ: texten visas tills token-strömmen eller filerna kommer.
 """
 from __future__ import annotations
 
@@ -30,6 +34,7 @@ import httpx
 from . import adresser
 from . import egress
 from . import extern
+from . import lokal_lyft
 from . import nulage
 from ._common import _ar_testdata_app, _dataklass
 from . import obslog
@@ -449,10 +454,13 @@ def _headers() -> dict:
 
 
 # <boltAction type="file" filePath="...">INNEHÅLL</boltAction>
-_FILE_RE = re.compile(
-    r'<boltAction[^>]*type="file"[^>]*filePath="([^"]+)"[^>]*>(.*?)</boltAction>',
-    re.DOTALL,
-)
+_FILE_START_RE = re.compile(r'<boltAction[^>]*type="file"[^>]*filePath="([^"]+)"[^>]*>')
+# Var ett fil-block slutar: sin egen </boltAction>, men också nästa <boltAction (modellen har gått
+# vidare till nästa fil) eller </boltArtifact> (modellen har avslutat artefakten). Modellprovet på testservern
+# 2026-12-11: Gemma 4 stängde ofta en fil med </boltArtifact> i stället för </boltAction>. Med krav på
+# </boltAction> försvann sista filen (App.jsx) och ett ostängt package.json slukade nästa fil —
+# 16 av 22 byggen föll trots att all kod fanns i svaret.
+_FILE_SLUT_RE = re.compile(r"</boltAction>|<boltAction\b|</boltArtifact>")
 
 # <boltArtifact id="app" title="Kort titel"> → appnamn (A1, GENOMGANG): annars fick
 # alla appar samma hårdkodade "Min nya app". Klienten faller tillbaka på prompten.
@@ -464,17 +472,64 @@ def parse_artifact_title(text: str) -> str:
     return m.group(1).strip() if m else ""
 
 
+# Markdown-reserven (modellprovet 2026-12-11): en del modeller skriver projektet som markdown-block
+# (```jsx … ```) med sökvägen som kommentar på första raden (`// src/App.jsx`, `<!-- index.html -->`)
+# i stället för boltAction. Fyra av Hemma-modellens 22 byggen fick då inga filer alls.
+_MD_BLOCK_RE = re.compile(r"```([\w+-]*)[ \t]*\r?\n(.*?)\r?\n[ \t]*```", re.S)
+_MD_SOKVAG_RE = re.compile(
+    r"^\s*(?://|/\*|<!--|#)\s*((?:[\w.\-]+/)*[\w.\-]+\.(?:jsx|tsx|js|ts|mjs|cjs|css|html|json|svg))"
+    r"\s*(?:\*/|-->)?\s*$")
+
+
+def _filer_ur_markdown(text: str) -> list[dict]:
+    """Filer ur markdown-block, bara när svaret ser ut som ett helt projekt.
+
+    Ett block blir en fil när första raden är en sökvägskommentar (raden tas bort), när det är ett
+    HTML-dokument (index.html) eller en package.json (JSON med dependencies/scripts). Block utan
+    namn hoppas över: en förklarande kodsnutt i ett svar får aldrig skriva över en fil. Kräver minst
+    tre filer varav en entry eller App-komponent, annars tomt – då är det inte ett projekt."""
+    filer: dict[str, str] = {}
+    for m in _MD_BLOCK_RE.finditer(text):
+        sprak, kropp = m.group(1).lower(), m.group(2)
+        forsta, _, resten = kropp.partition("\n")
+        sm = _MD_SOKVAG_RE.match(forsta)
+        if sm:
+            sokvag = sm.group(1).lstrip("./")
+            if sokvag.endswith(".html") and resten.lstrip().lower().startswith(("<!doctype", "<html")):
+                kropp = resten
+            elif not sokvag.endswith(".html"):
+                kropp = resten
+        elif kropp.lstrip().lower().startswith(("<!doctype html", "<html")):
+            sokvag = "index.html"
+        elif sprak == "json" and re.search(r'"(?:dependencies|devDependencies|scripts)"\s*:', kropp):
+            sokvag = "package.json"
+        else:
+            continue
+        filer[sokvag] = kropp.rstrip() + "\n"
+    stammar = {"src/main.jsx", "src/main.tsx", "src/App.jsx", "src/App.tsx"}
+    if len(filer) < 3 or not stammar & set(filer):
+        return []
+    return [{"path": p, "content": c} for p, c in filer.items()]
+
+
 def parse_files(text: str) -> list[dict]:
     """Extrahera fil-block ur modellsvaret. Normaliserar bort '/home/project/' och
-    ledande snedstreck (speglar bolt-workbenchen) samt en ev. ledande radbrytning."""
+    ledande snedstreck (speglar bolt-workbenchen) samt en ev. ledande radbrytning.
+    Utan ett enda boltAction-block prövas markdown-reserven (_filer_ur_markdown)."""
     out: list[dict] = []
-    for m in _FILE_RE.finditer(text or ""):
+    text = text or ""
+    if "<boltAction" not in text:
+        return _filer_ur_markdown(text)
+    for m in _FILE_START_RE.finditer(text):
+        slut = _FILE_SLUT_RE.search(text, m.end())
+        if not slut:
+            continue  # aldrig avslutat = avhugget svar; en halv fil får inte bli en fil i bygget
         path = m.group(1).strip()
         for prefix in ("/home/project/", "home/project/"):
             if path.startswith(prefix):
                 path = path[len(prefix):]
         path = path.lstrip("/")
-        content = m.group(2)
+        content = text[m.end():slut.start()]
         if content.startswith("\n"):
             content = content[1:]
         if path:
@@ -762,7 +817,20 @@ async def generate_sse(prompt: str, model: str, messages: list | None = None,
                 extern_backend = extern_backend_i_filer(nulage.las_kallkod(app_id))
             except Exception:  # noqa: BLE001 — receptet är en hjälp, aldrig ett hinder
                 extern_backend = []
-        msgs: list[dict] = [{"role": "system", "content": _system_prompt(resolved_open, serverfn_pa, extern_backend)}]
+        systemtext = _system_prompt(resolved_open, serverfn_pa, extern_backend)
+        # Hjälpen för den lokala modellen (lokal_lyft.py) gäller bara NYA appar: en ändring eller lagning
+        # av en befintlig app ska skriva om filer troget, utan nya regler eller annan sampling.
+        _ny_lokal_app = effective == LOKAL_MODELL and not filer and not any(
+            isinstance(m, dict) and m.get("role") == "assistant" for m in (messages or []))
+        if _ny_lokal_app and settings.lokal_tillagg:
+            systemtext += lokal_lyft.TILLAGG_SYSTEM
+        if _ny_lokal_app and settings.lokal_recept:
+            systemtext += lokal_lyft.recepttext(prompt)
+        elif effective == LOKAL_MODELL and settings.lokal_recept:
+            # Ändring av en befintlig app: bara det korta ändringsreceptet (recept/_andring.md), inte
+            # apptypens recept – det skulle locka modellen att bygga om appen efter receptet.
+            systemtext += lokal_lyft.andringsrecept()
+        msgs: list[dict] = [{"role": "system", "content": systemtext}]
         notis = ""
         if filer and app_id and messages:
             # FLYTTA IN I STEG (2026-11-24): modellen får BARA stegets filer ur appen, inte hela
@@ -902,6 +970,39 @@ async def generate_sse(prompt: str, model: str, messages: list | None = None,
                     **({"notis": notis} if notis else {})})
 
         url = settings.gateway_base_url.rstrip("/") + "/chat/completions"
+
+        # Byggplan före koden (lokal_lyft.py). Bara nya appar på den lokala modellen: planen görs av
+        # samma lokala modell, så inget lämnar servern. Misslyckas planen byggs appen som förut.
+        # Planen körs EFTER 'start' (klassen och modellen är redan bestämda ovan, och planen ändrar
+        # bara den sista användarturen i msgs), så att webbläsaren vet att bygget är i gång och kan
+        # visa stegtexten i stället för köbeskedet. Den lokala modellen tar inga skärmdumpar, så
+        # bilagorna ovan påverkas inte av att planen nu kommer efter dem.
+        ny_app = not filer and not any(isinstance(m, dict) and m.get("role") == "assistant"
+                                       for m in (messages or []))
+        lokal_hjalp = effective == LOKAL_MODELL and ny_app
+        har_plan = False
+        if lokal_hjalp and settings.lokal_planering:
+            # 'steg' är rent informativt: en äldre klient som inte känner typen ignorerar den.
+            yield _sse({"type": "steg", "steg": "planerar", "text": lokal_lyft.STEG_TEXT["planerar"]})
+            try:
+                plan = ""
+                async for _h in lokal_lyft.med_keepalive(lokal_lyft.anropa(
+                        url, _headers(),
+                        lokal_lyft.plan_payload(effective, msgs, settings.lokal_planering, pseudonym(user)),
+                        timeout=300)):
+                    if isinstance(_h, tuple):
+                        plan = (_h[1][0] or "").strip()
+                    else:
+                        yield _h
+                if len(plan) > 80 and msgs and msgs[-1].get("role") == "user":
+                    msgs[-1] = {**msgs[-1], "content": str(msgs[-1]["content"]) + lokal_lyft.PLAN_INLEDNING + plan}
+                    har_plan = True
+                obslog.log_event("generate", level="info", app_id=app_id, user=user, model=effective,
+                                 stage="lokal-plan", message=f"{len(plan)} tecken plan på "
+                                 f"{time.time() - _gen_start:.0f} s")
+            except Exception as e:  # noqa: BLE001 — planen är en hjälp, aldrig ett hinder
+                obslog.log_event("generate", level="warn", app_id=app_id, user=user, model=effective,
+                                 stage="lokal-plan-fel", message=f"{type(e).__name__}: {e}")
         payload = {
             "model": effective,
             "messages": msgs,
@@ -913,6 +1014,13 @@ async def generate_sse(prompt: str, model: str, messages: list | None = None,
             # dyraste vägen (frontier + långa prompter) och den vi mest behöver kunna spåra.
             "user": pseudonym(user),
         }
+        lokal_sampling = lokal_lyft.sampling(settings.lokal_bygg_sampling) if lokal_hjalp else {}
+        payload.update(lokal_sampling)
+        # Tänkande i själva bygget (lokal_lyft.py). Bara nya appar på den lokala modellen; tänkandet
+        # räknas mot svarstaket, så taket höjs lika mycket som tänkandet får ta.
+        if lokal_hjalp and settings.lokal_bygg_resonemang in ("low", "medium", "high"):
+            payload["reasoning_effort"] = settings.lokal_bygg_resonemang
+            payload["max_tokens"] = build_max_tokens(effective) + lokal_lyft.RESONEMANG_EXTRA_TOKENS
         # Spår C (C2): maska PII FÖRE moln-anrop. Endast molnmodeller — lokal formai-coder
         # körs on-prem och ska aldrig maskas (skulle hindra legitim lokal känslig data).
         # Regeln är centraliserad i pii.py (fail-safe: nya molnmodeller maskas per default).
@@ -1038,6 +1146,64 @@ async def generate_sse(prompt: str, model: str, messages: list | None = None,
 
         text = "".join(full)
         files = parse_files(text)
+        # Granskning före leverans (lokal_lyft.py): modellen läser sin egen app mot beställningen och
+        # skriver om de filer som behöver det. Filerna skickas till webbläsaren först efter granskningen.
+        # Ett mycket långt svar granskas inte: prompt + svar + ett nytt svar ryms då inte i kontexten.
+        # Språkkollen (sprakkoll.py, lokal ordlista) och kodkollen (kodkoll.py, kända felmönster) körs på
+        # servern: inget lämnar den. Fynden går in i granskningen, eller – när granskningen är av – i en
+        # egen kort rättningsrunda. Inga fynd: ingen extra runda.
+        fynd, antal_fynd = [], 0
+        for _pa, _namn, _fn in ((settings.lokal_sprakkoll, "sprakkoll", "granska_detaljer"),
+                                (settings.lokal_kodkoll, "kodkoll", "granska")):
+            if not (_pa and files and lokal_hjalp):
+                continue
+            try:
+                import importlib
+                _mod = importlib.import_module(f".{_namn}", __package__)
+                _f = None
+                # med_keepalive: webbläsaren bryter efter 45 s utan data (api.ts READ_TIMEOUT_MS)
+                async for _h in lokal_lyft.med_keepalive(asyncio.to_thread(getattr(_mod, _fn), files)):
+                    if isinstance(_h, tuple):
+                        _f = _h[1]
+                    else:
+                        yield _h
+                if _f:
+                    fynd.append(_mod.som_granskningstext(_f))
+                    antal_fynd += len(_f)
+            except Exception as e:  # noqa: BLE001 — kollen är en hjälp, aldrig ett hinder
+                obslog.log_event("generate", level="warn", app_id=app_id, user=user, model=effective,
+                                 stage=f"{_namn}-fel", message=f"{type(e).__name__}: {e}")
+        fynd_text = "\n\n".join(x for x in fynd if x)
+        bara_fynd = bool(fynd_text) and not settings.lokal_granskning
+        if (files and lokal_hjalp and (settings.lokal_granskning or bara_fynd) and slut_orsak != "length"
+                and len(text) <= lokal_lyft.MAX_GRANSKAT_SVAR):
+            yield _sse({"type": "steg", "steg": "granskar", "text": lokal_lyft.STEG_TEXT["granskar"]})
+            try:
+                t_g = time.time()
+                svar_g, orsak_g = "", None
+                async for _h in lokal_lyft.med_keepalive(lokal_lyft.anropa(
+                        url, _headers(), lokal_lyft.granskning_payload(
+                            effective, msgs, text, har_plan, build_max_tokens(effective),
+                            lokal_sampling, pseudonym(user), fynd_text, bara_fynd), timeout=900)):
+                    if isinstance(_h, tuple):
+                        svar_g, orsak_g = _h[1]
+                    else:
+                        yield _h
+                nya = parse_files(svar_g) if orsak_g != "length" else []
+                if nya:
+                    files = lokal_lyft.sla_ihop(files, nya)
+                    # Webbläsaren sparar token-texten som assistentens svar, och den texten är historiken
+                    # vid nästa ändring. Utan granskningens text där skulle nästa ändring utgå från den
+                    # ogranskade koden. Senare fil-block vinner, så de rättade filerna gäller.
+                    yield _sse({"type": "token", "text": "\n\n" + svar_g})
+                obslog.log_event("generate", level="info", app_id=app_id, user=user, model=effective,
+                                 stage="lokal-granskning",
+                                 message=f"{'bara fynd: ' if bara_fynd else ''}{antal_fynd} fynd, "
+                                         f"{len(nya)} filer omskrivna på {time.time() - t_g:.0f} s "
+                                         f"({(svar_g or '').strip()[:120]!r})")
+            except Exception as e:  # noqa: BLE001 — granskningen är en hjälp, aldrig ett hinder
+                obslog.log_event("generate", level="warn", app_id=app_id, user=user, model=effective,
+                                 stage="lokal-granskning-fel", message=f"{type(e).__name__}: {e}")
         for f in files:
             yield _sse({"type": "file", "path": f["path"], "content": f["content"]})
         if not files:

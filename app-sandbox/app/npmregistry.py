@@ -220,27 +220,48 @@ def bedom(want: str, versions: list[str], tags: dict) -> bool | None:
     return any(satisfies(p, sets) for p in parsed)
 
 
+async def _hamta(name: str, accept: str, timeout: float) -> tuple[int, dict | None]:
+    """GET registret för ett paket → (statuskod, json). (0, None) vid nät-/tolkfel."""
+    url = REGISTRY + quote(name, safe="@")   # @scope/x → @scope%2Fx
+    try:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as c:
+            r = await c.get(url, headers={"Accept": accept})
+    except Exception:  # noqa: BLE001 — nät/tidsgräns: kan inte avgöra
+        return 0, None
+    if r.status_code != 200:
+        return r.status_code, None
+    try:
+        return 200, r.json()
+    except ValueError:
+        return 0, None
+
+
 async def finns(spec: str, timeout: float = 25) -> bool | None:
     """True=finns, False=finns inte, None=kunde inte avgöra (som `npm view` förut)."""
     name, want = split_spec(spec)
     if not _NAME_RE.match(name):
         return None
-    url = REGISTRY + quote(name, safe="@")   # @scope/x → @scope%2Fx
-    try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as c:
-            r = await c.get(url, headers={"Accept": _ACCEPT})
-    except Exception:  # noqa: BLE001 — nät/tidsgräns: kan inte avgöra
-        return None
-    if r.status_code == 404:
+    status, data = await _hamta(name, _ACCEPT, timeout)
+    if status == 404:
         return False
-    if r.status_code != 200:
-        return None
-    try:
-        data = r.json()
-    except ValueError:
+    if status != 200 or data is None:
         return None
     versions = list((data.get("versions") or {}).keys())
     tags = data.get("dist-tags") or {}
     if not versions:
         return False   # paketet är avpublicerat: inget att installera
     return bedom(want, versions, tags)
+
+
+async def skapad(name: str, timeout: float = 25) -> str | None:
+    """När paketet registrerades i npm (ISO-tid ur `time.created`), eller None om okänt.
+
+    Den förkortade packumenten saknar `time`, så hela hämtas – görs bara för paket utanför
+    förkontrollens allowlist (2026-12-11: skydd mot påhittade namn som någon registrerat)."""
+    if not _NAME_RE.match(name or ""):
+        return None
+    status, data = await _hamta(name, "application/json", timeout)
+    if status != 200 or data is None:
+        return None
+    t = (data.get("time") or {}).get("created")
+    return t if isinstance(t, str) else None

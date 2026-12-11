@@ -42,6 +42,7 @@ import {
   hamtaRegistretsNamn,
 } from '../lib/api';
 import { namnForBygge } from '../lib/appnamn';
+import { stegEfter, stegRubrik, type GenSteg } from '../lib/gensteg';
 import { backendNamn } from '../lib/backendNamn';
 import { buildAttachmentBlock, checkPromptBudget, etiketterFor, exempelbilderFor, extractFile, type Attachment, type EtikettUt } from '../lib/attachments';
 import { etikettText } from '../lib/etiketter';
@@ -307,6 +308,16 @@ export default function Workspace({ initialPrompt, templateId, hasScaffold, exak
   const [draft, setDraft] = useState(editApp ? (forslag ?? '') : '');
   const [publishing, setPublishing] = useState(false);
   const [buildMsg, setBuildMsg] = useState('');
+  // Planen före koden / kontrollen efter (organisationens egen modell, 'steg' i SSE). Visas där
+  // köbeskedet står, tills token-strömmen eller filerna kommer. Ref:en gör att varje token
+  // inte behöver en ny rendering bara för att nolla ett steg som redan är nollat.
+  const [genSteg, setGenSteg] = useState<GenSteg>(null);
+  const genStegRef = useRef<GenSteg>(null);
+  const sattGenSteg = (s: GenSteg) => {
+    if (s === genStegRef.current) return;
+    genStegRef.current = s;
+    setGenSteg(s);
+  };
   // Servern klippte historiken för att samtalet skulle rymmas i modellen.
   const [historikNotis, setHistorikNotis] = useState('');
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -560,6 +571,9 @@ export default function Workspace({ initialPrompt, templateId, hasScaffold, exak
     });
 
   const handleEvent = (e: GenEvent) => {
+    sattGenSteg(stegEfter(genStegRef.current, e));
+    // Planen eller kontrollen pågår: texten visas av genSteg ovan, inget mer att göra här.
+    if (e.type === 'steg') return;
     // Kö framför organisationens egen modell: den bygger en app i taget. Utan den här raden
     // sitter den som väntar framför en tom skärm i flera minuter och tror att det
     // hängt sig — samma tystnad vi tog bort i öppna lanen.
@@ -655,6 +669,7 @@ export default function Workspace({ initialPrompt, templateId, hasScaffold, exak
     filer?: string[],          // Flytta in i steg: bara de här filerna ur appen till modellen
   ): Promise<void> => {
     setStatus('generating');
+    sattGenSteg(null);
     runFilesRef.current = 0;
     lastRunRef.current = { history, firstPrompt, forceModel, etiketter, filer };
     setGenFailed(false);
@@ -688,7 +703,8 @@ export default function Workspace({ initialPrompt, templateId, hasScaffold, exak
           skarmdumpar: bilder,
           filer,
         };
-    return generateStream(opts, handleEvent);
+    // Bryts strömmen utan done/error får stegtexten inte bli stående.
+    return generateStream(opts, handleEvent).finally(() => sattGenSteg(null));
   };
 
   useEffect(() => {
@@ -1376,6 +1392,7 @@ export default function Workspace({ initialPrompt, templateId, hasScaffold, exak
           fileCount={order.length}
           model={model}
           buildMsg={buildMsg}
+          steg={genSteg}
           published={published}
           opublicerat={!!utkastSt?.opublicerat}
         />
@@ -1792,11 +1809,12 @@ export default function Workspace({ initialPrompt, templateId, hasScaffold, exak
                       {publishing
                         ? 'Bygger på servern …'
                         : status === 'generating'
-                          ? 'Skriver appen'
+                          ? (stegRubrik(genSteg) ?? 'Skriver appen')
                           : 'Förhandsvisning'}
                     </p>
                     <p className="mt-1 text-sm text-ink-2">
-                      {buildMsg ||
+                      {(status === 'generating' && !publishing && genSteg?.text) ||
+                        buildMsg ||
                         (status === 'generating'
                           ? `${order.length} ${order.length === 1 ? 'fil' : 'filer'} klara. Ytan fylls så fort bygget är igång.`
                           : 'Appen byggs automatiskt när koden är klar. Inget byggs i din webbläsare.')}

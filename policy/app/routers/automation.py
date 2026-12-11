@@ -10,7 +10,13 @@ from fastapi import APIRouter, Body, Header, HTTPException
 from pydantic import BaseModel
 
 from .. import automation, flodesbygge, n8nnycklar
+from .._common import _current_user
 from ..admins import is_admin
+
+# Identiteten: BARA SSO-headern, via _current_user (F-SAK-02). Fram till 2026-12-11 läste
+# routrarna här `x_auth_request_email or cf_access_authenticated_user_email` – Cf-Access-
+# headern kan bara komma från klienten sedan Cloudflare Access kopplades bort, och den
+# avgjorde både admin-grinden och vems n8n-nyckel som sparas.
 
 router = APIRouter()
 
@@ -37,7 +43,7 @@ async def begar(
     cf_access_authenticated_user_email: str | None = Header(default=None),
 ) -> dict:
     """Användaren ber om ett n8n-flöde i stället för en app."""
-    av = x_auth_request_email or cf_access_authenticated_user_email
+    av = _current_user(cf_access_authenticated_user_email, x_auth_request_email)
     if not (body.prompt or "").strip():
         raise HTTPException(status_code=422, detail="Tom beskrivning.")
     return {"begaran": automation.registrera(body.prompt, av, body.app_id)}
@@ -50,7 +56,7 @@ async def lista(
     cf_access_authenticated_user_email: str | None = Header(default=None),
 ) -> dict:
     """Kön av önskade flöden — för den som bygger dem."""
-    av = x_auth_request_email or cf_access_authenticated_user_email
+    av = _current_user(cf_access_authenticated_user_email, x_auth_request_email)
     if not is_admin(av):
         raise HTTPException(status_code=403, detail="Kräver admin-behörighet.")
     return {"begaranden": automation.begaranden(status)}
@@ -63,7 +69,7 @@ async def status(
     x_auth_request_email: str | None = Header(default=None),
     cf_access_authenticated_user_email: str | None = Header(default=None),
 ) -> dict:
-    av = x_auth_request_email or cf_access_authenticated_user_email
+    av = _current_user(cf_access_authenticated_user_email, x_auth_request_email)
     if not is_admin(av):
         raise HTTPException(status_code=403, detail="Kräver admin-behörighet.")
     rad = automation.satt_status(begaran_id, ny_status)
@@ -82,7 +88,7 @@ async def nyckel_status(
     cf_access_authenticated_user_email: str | None = Header(default=None),
 ) -> dict:
     """Har JAG lagt in en egen n8n-nyckel? Svarar aldrig med själva nyckeln."""
-    av = x_auth_request_email or cf_access_authenticated_user_email
+    av = _current_user(cf_access_authenticated_user_email, x_auth_request_email)
     if not is_admin(av):
         raise HTTPException(status_code=403, detail="Kräver admin-behörighet.")
     return n8nnycklar.status(av)
@@ -99,7 +105,7 @@ async def nyckel_satt(
     Identiteten kommer från SSO, aldrig från anropets kropp — ingen kan lägga in en
     nyckel åt någon annan, och ingen kan läsa någon annans.
     """
-    av = x_auth_request_email or cf_access_authenticated_user_email
+    av = _current_user(cf_access_authenticated_user_email, x_auth_request_email)
     if not is_admin(av):
         raise HTTPException(status_code=403, detail="Kräver admin-behörighet.")
     try:
@@ -114,7 +120,7 @@ async def nyckel_ta_bort(
     cf_access_authenticated_user_email: str | None = Header(default=None),
 ) -> dict:
     """Ta bort min nyckel. Därefter används plattformens som förut."""
-    av = x_auth_request_email or cf_access_authenticated_user_email
+    av = _current_user(cf_access_authenticated_user_email, x_auth_request_email)
     if not is_admin(av):
         raise HTTPException(status_code=403, detail="Kräver admin-behörighet.")
     return {"borttagen": n8nnycklar.ta_bort(av), "finns": False}
@@ -137,7 +143,7 @@ async def bygg(
     ska vara den som kan läsa igenom det och slå på det. n8n når internet och kan
     skicka e-post — se flodesbygge-modulens topp.
     """
-    av = x_auth_request_email or cf_access_authenticated_user_email
+    av = _current_user(cf_access_authenticated_user_email, x_auth_request_email)
     if not is_admin(av):
         raise HTTPException(status_code=403, detail="Kräver admin-behörighet.")
     if not (body.prompt or "").strip():

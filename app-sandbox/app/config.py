@@ -66,6 +66,16 @@ class Settings(BaseSettings):
     gateway_base_url: str = "http://litellm:4000/v1"
     gateway_api_key: str = ""                 # virtuell nyckel (BOLT_VIRTUAL_KEY)
     ai_chat_model: str = "formai-coder"          # LOKAL modell: fail-closed-fallback + byggdagbok för icke-öppet
+    # Hjälp till den lokala byggmodellen (lokal_lyft.py, förbättringsprovet 2026-12-11). Allt av som standard;
+    # allt körs på den lokala modellen, så klassningen och var data får ta vägen är oförändrade.
+    lokal_planering: str = ""                 # "" av | none | low | medium | high (reasoning_effort för planen)
+    lokal_granskning: bool = False            # modellen granskar sin app mot beställningen före leverans
+    lokal_bygg_sampling: str = ""             # "" (temperature 0.2) | qwen | qwen-utan-straff | JSON
+    lokal_bygg_resonemang: str = ""           # "" (inget tänkande) | low | medium | high – tänkande i bygget
+    lokal_kodkoll: bool = False               # lokal kontroll av kända kodfel (kodkoll.py)
+    lokal_sprakkoll: bool = False             # lokal stavnings-/engelskkoll av UI-texten (sprakkoll.py)
+    lokal_recept: bool = False                # byggrecept per apptyp (app/recept/, lokal_lyft.recepttext)
+    lokal_tillagg: bool = False               # extra regler i systemprompten för lokala byggen (lokal_lyft.TILLAGG_SYSTEM)
     # Vad en byggd app får när den INTE anger modell i ./ai/chat. Pilotbeslut 2026-09-30:
     # öppet → GPT-5.5. Klassgrinden (runtime._modell_for_klassen) byter ned till den lokala
     # modellen för allt som inte är klassat öppet, och för oklassade appar.

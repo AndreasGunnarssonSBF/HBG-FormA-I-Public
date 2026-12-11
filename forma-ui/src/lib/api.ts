@@ -13,7 +13,11 @@ import { natfel } from './inloggning';
 export interface GenEvent {
   // 'queue' skickas bara medan man väntar på organisationens egen modell (som bygger en app i
   // taget). Den följs alltid av 'start' — den är informativ, inte ett sluttillstånd.
-  type: 'start' | 'queue' | 'token' | 'file' | 'done' | 'error';
+  // 'steg' skickas när organisationens egen modell planerar appen före koden eller kontrollerar
+  // den efteråt — steg utan token-ström. Rent informativ, precis som 'queue' (gensteg.ts).
+  type: 'start' | 'queue' | 'steg' | 'token' | 'file' | 'done' | 'error';
+  // Följer med 'steg': 'planerar' | 'granskar'. Texten användaren ser står i `text`.
+  steg?: string;
   model?: string;
   // Vad servern klassade beskrivningen som ('öppen' | 'intern' | 'personuppgift' | …).
   // Följer med 'start' och 'done'. Det är serverns beslut, inte UI:ts gissning — och

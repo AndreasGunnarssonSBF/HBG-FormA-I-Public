@@ -26,7 +26,10 @@ så: en ändring som bara behövs hos er ska bli en inställning, inte ett undan
    den lokala modellen, publika appar kräver öppen klass, ingen kommer in utan inloggning och
    utbildning. En PR som sänker något av det tas inte in; en som skärper gärna.
 5. Ingen organisation, domän, person eller nyckel i koden. Adresser kommer ur `FORMAI_DOMAIN`,
-   namn ur kommunprofilen (`FORMAI_ORG_*`).
+   namn ur kommunprofilen (`FORMAI_ORG_*`). Paketvakten (`python3 tools/skanna_paketet.py`,
+   workflowen `Paketvakt`) spärrar riktiga id, publika IP-adresser och personmejl. Era egna
+   namn och domäner kan ni lägga som Actions-hemligheten `PAKETVAKT_MONSTER` (ett reguljärt
+   uttryck), så spärrar den dem också utan att de står i repot.
 6. Nya miljövariabler dokumenteras i `env.example` med `[KRÄVS]` eller `[VALFRI]`.
 
 ## Språk

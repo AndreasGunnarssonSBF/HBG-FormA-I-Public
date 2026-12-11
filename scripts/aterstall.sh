@@ -41,8 +41,20 @@ import tarfile, os, shutil
 for n in os.listdir('/v'):
     p = os.path.join('/v', n)
     shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
+# Sökvägsskyddet från filter='data' (inga absoluta vägar, inga länkar ut ur volymen), men
+# ägare och rättigheter som i arkivet: 'data' nollar ägaren och tar bort setgid/sticky och
+# grupp-skrivbiten, och då kan app-sandbox (uid 1000) inte skriva efter återställningen
+# (2026-12-10, testservern). setuid tas fortfarande bort. Numeriska id, inga namn.
+def behall_agare(m, vag):
+    n = tarfile.data_filter(m, vag)
+    if n is None:
+        return None
+    andra = dict(uid=m.uid, gid=m.gid, uname='', gname='')
+    if n.isreg() or n.isdir():
+        andra['mode'] = m.mode & 0o3777
+    return n.replace(deep=False, **andra)
 with tarfile.open('/b/$VOL.tgz') as t:
-    t.extractall('/v', filter='data')
+    t.extractall('/v', filter=behall_agare, numeric_owner=True)
 print('återställd:', sum(len(f) for _, _, f in os.walk('/v')), 'filer')"
 echo "Klart: $MALVOL"
 [ "$LAGE" = "--skriv-over" ] || echo "Titta i volymen, och byt sedan enligt RUNBOOK_backup_aterstallning.md."

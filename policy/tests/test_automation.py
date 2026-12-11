@@ -215,6 +215,21 @@ def test_status_gar_att_flytta(klient, monkeypatch):
     assert r.status_code == 404
 
 
+def test_cf_headern_ger_inte_admin(klient, monkeypatch):
+    """Cf-Access-headern kan bara komma från klienten (Access är bortkopplat sedan
+    2026-09-04). Den får varken öppna admin-grinden eller bli beställare (2026-12-11)."""
+    monkeypatch.setattr(automation_router, "is_admin", lambda e: e == "chef@exempelby.se")
+    cf = {"Cf-Access-Authenticated-User-Email": "chef@exempelby.se"}
+    assert klient.get("/automation/begaranden", headers=cf).status_code == 403
+    assert klient.get("/automation/n8n-nyckel", headers=cf).status_code == 403
+    assert klient.post("/automation/bygg", json={"prompt": "x"}, headers=cf).status_code == 403
+    r = klient.post("/automation/begar", json={"prompt": "varje dag hämta rss och mejla"},
+                    headers={"X-Auth-Request-Email": "user@exempelby.se", **cf})
+    assert r.status_code == 200
+    rad = next(b for b in automation.begaranden() if b["id"] == r.json()["begaran"]["id"])
+    assert "chef@exempelby.se" not in str(rad) and "user@exempelby.se" in str(rad)
+
+
 def test_trasig_lagringsfil_ger_tom_lista_inte_krasch(klient, tmp_path):
     with open(automation._sokvag(), "w", encoding="utf-8") as fh:
         fh.write("{inte json")

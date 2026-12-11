@@ -99,7 +99,8 @@ async def images(
 ) -> dict:
     """Skapa bild. Anropas av både /bild-sidan och läget „Skapa bild” i promptrutan —
     därför sitter grinden här och inte bara på sidan (funktioner.py, funktionsgrupper.py)."""
-    funktionsgrupper.krav_tillgang("bild", _user_email(cf_access_authenticated_user_email, x_auth_request_email))
+    anvandare = _user_email(cf_access_authenticated_user_email, x_auth_request_email)
+    funktionsgrupper.krav_tillgang("bild", anvandare)
     # Persondata i bildprompten stoppas HÄR, inte bara i klassningsrutan. Bildmodellen
     # är alltid en molnmodell (settings.image_model — det finns ingen lokal bildväg), och
     # husets regel är att persondata bara får mötas av den lokala modellen. Grinden måste
@@ -117,9 +118,10 @@ async def images(
     if not s.allowed:
         return {"ok": False, "blocked": True, "reason": s.reason}
     # Kostnadsuppföljning: identiteten går vidare som pseudonym till gatewayen (llm_user.py).
+    # Samma identitet som grinden ovan – bara SSO-headern. Förut föll kostnaden tillbaka
+    # på Cf-Access-headern, som bara kan komma från klienten (2026-12-11, F-SAK-02).
     result = await gateway.generate_image(
-        body.prompt, size=body.size, n=body.n,
-        user_email=(x_auth_request_email or cf_access_authenticated_user_email),
+        body.prompt, size=body.size, n=body.n, user_email=anvandare or None,
     )
     # Transparensmärkning: märk bilderna (synlig etikett + metadata) automatiskt.
     marked = transparency.mark_image_payload(result)

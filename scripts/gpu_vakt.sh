@@ -44,6 +44,15 @@ TS="$(date -Is)"
 
 cd "$REPO" || { echo "$TS hittar inte $REPO"; exit 1; }
 
+# En STOPPAD container är inte en container som tappat GPU:n (2026-12-10). Utan den här raden
+# gav `docker exec` på en stoppad ollama "NVML svarar inte", och vakten gjorde `restart` — som
+# också STARTAR en container som någon stoppat med avsikt (underhåll, modellprovet på testservern, där
+# ollama då tog GPU:n bredvid vLLM). Kraschar ollama tar restart-policyn (unless-stopped) hand
+# om den; vakten gäller bara en container som är igång. Räknaren lämnas orörd.
+if [ "$(docker inspect -f '{{.State.Running}}' "$OLLAMA" 2>/dev/null)" != "true" ]; then
+  exit 0
+fi
+
 # --- diagnos ---------------------------------------------------------------
 # Tom sträng = friskt. Annars en kort orsakstext.
 diagnos() {

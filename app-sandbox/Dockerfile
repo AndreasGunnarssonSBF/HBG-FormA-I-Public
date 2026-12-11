@@ -2,6 +2,10 @@ FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb
 # Debians säkerhetsrättelser (2026-11-23): python:3.12-slim har ingen nyare digest än den
 # ovan, men Debian har rättat zlib1g (1:1.3.1-1+deb13u1), openssl och libc6 efter den.
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
+# Språkkollen (sprakkoll.py, 2026-12-11): svensk och engelsk Hunspell-ordlista, lokalt – appars text
+# lämnar aldrig servern.
+RUN apt-get update && apt-get install -y --no-install-recommends hunspell-sv hunspell-en-us \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 # Ingen Node/npm (T-2, 2026-11-23): bygget, rök-testet och `npm audit` körs i byggboxen
 # (build-runner, F-40), och förkontrollen frågar npm-registrets HTTP-API (npmregistry.py).

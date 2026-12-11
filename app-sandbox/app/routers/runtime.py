@@ -620,7 +620,7 @@ async def ai_chat(
     status, data = await ai.chat(
         [{"role": m.role, "content": m.content} for m in body.messages],
         model, temperature, max_tokens,
-        user_email=_norm_email(x_auth_request_email or cf_access_authenticated_user_email),
+        user_email=_norm_email(x_auth_request_email),  # = _identitet ovan; Cf-Access aldrig
         reasoning_effort=(body.reasoning_effort or "").strip().lower() or None,
     )
     # Ett tomt svar ska inte tyst se ut som ett svar. Appen i webbläsaren renderar
@@ -790,7 +790,7 @@ async def ai_embed(
         raise HTTPException(status_code=413, detail="För mycket text i anropet.")
     status, data = await ai.embed(
         inputs, settings.ai_embed_model,
-        user_email=_norm_email(x_auth_request_email or cf_access_authenticated_user_email),
+        user_email=_norm_email(x_auth_request_email),  # = _identitet ovan; Cf-Access aldrig
     )
     return JSONResponse(data, status_code=status)
 

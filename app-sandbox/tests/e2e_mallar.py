@@ -5,7 +5,8 @@ byggPIPEN. Detta test matar en MALLS startprompt genom modellen (bolt → LiteLL
 Ollama) och verifierar att den **genererade** appen faktiskt bygger + passerar
 rök-testet. Det mäter alltså MALLKVALITET, inte pipen.
 
-Kör INNE i app-sandbox-containern (når både bolt:5173 och localhost:8090 på formai-net).
+Bolt togs bort 2026-11-21: använd INPROCESS=1 (FormA(I):s egen generator, se nedan).
+Kör INNE i app-sandbox-containern (når localhost:8090 på formai-net).
 OBS: PYTHONPATH=/app krävs (annars hittas inte `app.config` när skriptet körs via sökväg):
 
     docker exec -e PYTHONPATH=/app -w /app formai-app-sandbox-1 python -B tests/e2e_mallar.py
@@ -124,6 +125,55 @@ SAMPLE = {
     "infosida":
         "Bygg en informationssida med rubrik, beskrivande text, en bildsektion och kontaktinformation.",
 }
+
+# --- Ändringsvarv (ANDRA=1) — modellprovet 2026-12-10 --------------------------
+# Vibe-kodning är sällan ett enda bygge: efter första bygget ber användaren om en ändring.
+# Med ANDRA=1 följs varje lyckat bygge av ett ändringsvarv precis som i Skapa: samtalet är
+# [första prompten, appens filer som assistentsvar] och den nya önskan. Modellen ska bara
+# skriva de filer den ändrar; de läggs över de gamla och appen byggs om. Godkänt = bygget
+# blir done OCH varje del av önskan syns i de ändrade filerna (varje grupp: något av orden).
+ANDRA = os.environ.get("ANDRA") == "1"
+
+# Reparationsloopen (REPARERA=1, 2026-12-11): i Skapa matas byggfelen tillbaka till modellen upp till
+# MAX_REPAIR gånger (forma-ui Workspace.tsx, handlePublish) med samma text som REPARATIONSTEXT nedan.
+# Utan den mäter provet bara första försöket. `build` är fortfarande första försöket (jämförbart med
+# äldre körningar); `efter_lagning` är slutläget och `lagningar` antalet försök som gick åt.
+REPARERA = os.environ.get("REPARERA") == "1"
+MAX_REPAIR = 3
+
+
+def reparationstext(fel: list[str]) -> str:
+    """Ordagrant som Workspace.tsx (repairMsg)."""
+    return ("Bygget misslyckades med följande fel:\n- " + "\n- ".join(fel)
+            + "\n\nSkriv om ENDAST de filer som behövs för att åtgärda felen ovan. Returnera hela filer som "
+            + '<boltAction type="file" filePath="…">-block med relativa sökvägar. Ändra inget annat.')
+ANDRINGAR = {
+    "qr-generator": ("Lägg till ett val för QR-kodens storlek (liten, mellan, stor) och en lista med de fem "
+                     "senaste texterna som man kan klicka på för att göra om koden.", [["storlek", "size"], ["senaste", "recent", "historik"]]),
+    "klarsprak-agent": ("Lägg till en räknare som visar antal ord före och efter omskrivningen, och en knapp "
+                        "som rensar båda fälten.", [["ord", "words"], ["rensa", "clear", "reset"]]),
+    "triage-agent": ("Lägg till ett filter överst så att man kan visa bara ärenden med hög prioritet, och en "
+                     "knapp som exporterar listan som CSV.", [["csv"], ["filter", "hög prioritet", "prioritet"]]),
+    "resursbokning": ("Lägg till en knapp för att avboka en bokning, med en bekräftelsefråga innan den tas bort.",
+                      [["avboka", "cancel"], ["confirm", "bekräfta", "säker"]]),
+    "dashboard": ("Lägg till ett sökfält som filtrerar korten på namn, och gör så att man kan växla mellan "
+                  "ljust och mörkt läge.", [["sök", "search", "filter"], ["mörk", "dark"]]),
+    "dokument-qa": ("Lägg till en historik under frågefältet med de tre senaste frågorna och svaren.",
+                    [["historik", "history", "senaste"]]),
+    "motesprotokoll-stadare": ("Lägg till en knapp som kopierar hela resultatet till urklipp, och visa "
+                               "texten 'Kopierat!' i två sekunder.", [["clipboard"], ["kopierat"]]),
+    "motes-ai": ("Lägg till en knapp som laddar ner transkriptet som en textfil.", [["download", "ladda ner"], ["blob", "createobjecturl", "data:text"]]),
+    "enkat": ("Lägg till en fråga om hur nöjd man är på en skala 1–5, och visa medelvärdet i "
+              "sammanställningen.", [["medel", "average", "snitt"], ["nöjd"]]),
+    "internt-formular": ("Lägg till ett fält för prioritet (låg, normal, hög) och sortera listan så att hög "
+                         "prioritet visas först.", [["prioritet", "priority"], ["sort"]]),
+    "infosida": ("Lägg till en sektion med vanliga frågor där svaren fälls ut när man klickar på frågan.",
+                 # Utfällningen kan byggas med <details> eller med state (openIndex/isOpen); båda räknas
+                 # (2026-12-11: GLM byggde en fungerande state-variant som de gamla orden missade).
+                 [["vanliga frågor", "faq"], ["<details", "expanded", "toggle", "aria-expanded",
+                                               "openindex", "setopen", "isopen", "accordion"]]),
+}
+SPARA = os.environ.get("SPARA")  # katalog: sparar genererade filer per körning för kodbedömningen
 
 RESULTS: list[dict] = []
 
@@ -261,6 +311,7 @@ def _parse_sse_files(raw: bytes) -> tuple[list[dict], str]:
     files: list[dict] = []
     detail = ""
     model = ""
+    svar: list[str] = []
     for line in raw.decode("utf-8", "replace").splitlines():
         line = line.strip()
         if not line.startswith("data:"):
@@ -272,13 +323,22 @@ def _parse_sse_files(raw: bytes) -> tuple[list[dict], str]:
         t = ev.get("type")
         if t == "start":
             model = ev.get("model", "")
+        elif t == "token":
+            svar.append(ev.get("text", ""))
         elif t == "file":
             files.append({"path": ev.get("path", ""), "content": ev.get("content", ""), "encoding": "utf8"})
         elif t == "done":
             detail = f"done, {ev.get('file_count', len(files))} filer (modell={ev.get('model', model)})"
         elif t == "error":
             detail = f"error: {ev.get('message', '')}"
+    # Modellens hela svarstext (2026-12-11): Gemma 4 31B tappade App.jsx i 16 av 22 byggen trots
+    # 50–120 s generering. Utan texten går det inte att skilja ett trasigt fil-block (tolkningen)
+    # från text som aldrig kom fram (vLLM:s tolk) — sparas med SPARA, ändrar inte mätningen.
+    SISTA_SVAR["text"] = "".join(svar)
     return files, detail
+
+
+SISTA_SVAR: dict[str, str] = {"text": ""}
 
 
 def generate_app_studio(mall_id: str, prompt: str, pid: str) -> tuple[list[dict], str]:
@@ -301,7 +361,14 @@ def generate_app_studio(mall_id: str, prompt: str, pid: str) -> tuple[list[dict]
     return model_files, f"[studio] {len(model_files)} filer ({detail})"
 
 
-def generate_app_inprocess(mall_id: str, prompt: str, pid: str) -> tuple[list[dict], str]:
+def som_artefakt(files: list[dict]) -> str:
+    """Filerna i samma format som modellen skriver dem (så ser ett tidigare svar ut i Skapa)."""
+    delar = [f'<boltAction type="file" filePath="{f["path"]}">{f["content"]}</boltAction>' for f in files]
+    return '<boltArtifact id="app" title="App">\n' + "\n".join(delar) + "\n</boltArtifact>"
+
+
+def generate_app_inprocess(mall_id: str, prompt: str, pid: str,
+                           messages: list | None = None) -> tuple[list[dict], str]:
     import asyncio
 
     from app import generate
@@ -314,7 +381,7 @@ def generate_app_inprocess(mall_id: str, prompt: str, pid: str) -> tuple[list[di
     async def _kor() -> bytes:
         delar: list[str] = []
         async for c in generate.generate_sse(prompt=prompt, model=CHAT_MODEL, app_id=pid,
-                                             user="e2e-mallar"):
+                                             user="e2e-mallar", messages=messages):
             delar.append(c.decode() if isinstance(c, bytes) else c)
         return "".join(delar).encode()
 
@@ -368,19 +435,63 @@ def delete_app(pid: str):
     jreq(f"{SB}/apps/{pid}", method="DELETE", headers={"X-Admin-Key": KEY})
 
 
+# ---- Reparationsloopen (REPARERA=1) -----------------------------------------
+def reparera(mall_id: str, prompt: str, pid: str, files: list[dict], res: dict,
+             rec: dict) -> tuple[list[dict], dict]:
+    """Som Skapa: strukturerade byggfel tillbaka till modellen, filerna läggs över och appen byggs
+    om, högst MAX_REPAIR gånger. Startfel/timeout utan fellista lagas inte (som i Workspace.tsx)."""
+    rec["efter_lagning"] = rec["build"]
+    rec["lagningar"] = 0
+    historik = [{"role": "user", "content": prompt}, {"role": "assistant", "content": som_artefakt(files)}]
+    while rec["efter_lagning"] != "done" and rec["lagningar"] < MAX_REPAIR and res.get("errors"):
+        rec["lagningar"] += 1
+        historik.append({"role": "user", "content": reparationstext(list(res["errors"]))})
+        t = time.time()
+        nya, detalj = generate_app_inprocess(mall_id, historik[-1]["content"], pid, messages=list(historik))
+        print(f"  LAGNING {rec['lagningar']}: {detalj}", flush=True)
+        if not nya:
+            break
+        historik.append({"role": "assistant", "content": som_artefakt(nya)})
+        sammanslagna = {f["path"]: f for f in files}
+        sammanslagna.update({f["path"]: f for f in nya})
+        files = list(sammanslagna.values())
+        res = build_app(pid, files, f"E2E mall {mall_id}")
+        rec["efter_lagning"] = res.get("status", "?")
+        rec["lagning_s"] = round(rec.get("lagning_s", 0) + time.time() - t, 1)
+        fel = " | ".join(res.get("errors") or [])
+        print(f"  LAGNING {rec['lagningar']} BYGGE: {rec['efter_lagning']} (stage={res.get('stage', '')}) "
+              f"{fel[:200]}", flush=True)
+    if rec["lagningar"] and SPARA:
+        with open(os.path.join(SPARA, f"{mall_id}_{rec['run']}_lagad.json"), "w", encoding="utf-8") as f:
+            json.dump({"mall": mall_id, "bygge": rec["efter_lagning"], "lagningar": rec["lagningar"],
+                       "filer": files}, f, ensure_ascii=False)
+    return files, res
+
+
 # ---- Körning ---------------------------------------------------------------
 def run_one(mall_id: str, prompt: str, run_ix: int) -> dict:
     pid = f"_e2e_mall_{re.sub(r'[^a-z0-9]', '', mall_id.lower())}_{run_ix}"
     rec = {"mall": mall_id, "run": run_ix, "generated": False, "build": "skip",
            "stage": "", "detail": ""}
     print(f"\n=== {mall_id} (körning {run_ix}/{RUNS}) ===", flush=True)
+    t0 = time.time()
+    SISTA_SVAR["text"] = ""  # en generering som kastar får inte spara förra körningens svar
     files, gdetail = generate_app(mall_id, prompt, pid)
+    rec["gen_s"] = round(time.time() - t0, 1)
     print(f"  generering: {gdetail}", flush=True)
     if not files:
         rec["detail"] = gdetail
+        if SPARA:  # svaret utan fil-block är just det som behöver läsas (2026-12-11)
+            os.makedirs(SPARA, exist_ok=True)
+            with open(os.path.join(SPARA, f"{mall_id}_{run_ix}.json"), "w", encoding="utf-8") as f:
+                json.dump({"mall": mall_id, "prompt": prompt, "bygge": "inga-filer", "filer": [],
+                           "svar": SISTA_SVAR["text"]}, f, ensure_ascii=False)
         return rec
     rec["generated"] = True
+    rec["filer"] = len(files)
+    t1 = time.time()
     res = build_app(pid, files, f"E2E mall {mall_id}")
+    rec["bygg_s"] = round(time.time() - t1, 1)
     rec["build"] = res.get("status", "?")
     rec["stage"] = res.get("stage", "")
     if rec["build"] != "done":
@@ -390,6 +501,44 @@ def run_one(mall_id: str, prompt: str, run_ix: int) -> dict:
         if tail:
             print(f"  LOGG-svans:\n{tail}", flush=True)
     print(f"  BYGGE: {rec['build']} (stage={rec['stage']}) {rec['detail']}", flush=True)
+    if REPARERA and INPROCESS:
+        files, res = reparera(mall_id, prompt, pid, files, res, rec)
+    if SPARA:
+        os.makedirs(SPARA, exist_ok=True)
+        with open(os.path.join(SPARA, f"{mall_id}_{run_ix}.json"), "w", encoding="utf-8") as f:
+            json.dump({"mall": mall_id, "prompt": prompt, "bygge": rec["build"], "filer": files,
+                       "svar": SISTA_SVAR["text"]}, f, ensure_ascii=False)
+    if ANDRA and INPROCESS and "done" in (rec["build"], rec.get("efter_lagning")) and mall_id in ANDRINGAR:
+        onskan, nyckelord = ANDRINGAR[mall_id]
+        historik = [{"role": "user", "content": prompt},
+                    {"role": "assistant", "content": som_artefakt(files)},
+                    {"role": "user", "content": onskan}]
+        t2 = time.time()
+        nya, adetail = generate_app_inprocess(mall_id, onskan, pid, messages=historik)
+        rec["andring_gen_s"] = round(time.time() - t2, 1)
+        print(f"  ÄNDRING generering: {adetail}", flush=True)
+        if nya:
+            sammanslagna = {f["path"]: f for f in files}
+            sammanslagna.update({f["path"]: f for f in nya})
+            text = " ".join(f["content"].lower() for f in nya)
+            rec["andring_traff"] = all(any(k.lower() in text for k in grupp) for grupp in nyckelord)
+            rec["andring_filer"] = len(nya)
+            r2 = build_app(pid, list(sammanslagna.values()), f"E2E mall {mall_id}")
+            rec["andring"] = r2.get("status", "?")
+            if rec["andring"] != "done":
+                rec["andring_detalj"] = (f"stage={r2.get('stage', '')} "
+                                         + " | ".join(r2.get("errors") or []))[:300]
+            if SPARA:
+                with open(os.path.join(SPARA, f"{mall_id}_{run_ix}_andring.json"), "w", encoding="utf-8") as f:
+                    json.dump({"mall": mall_id, "prompt": onskan, "bygge": rec["andring"],
+                               "filer": list(sammanslagna.values()), "andrade": [x["path"] for x in nya],
+                               "svar": SISTA_SVAR["text"]},
+                              f, ensure_ascii=False)
+        else:
+            rec["andring"] = "gen_fail"
+            rec["andring_traff"] = False
+        print(f"  ÄNDRING BYGGE: {rec['andring']} träff={rec['andring_traff']} "
+              f"{rec.get('andring_detalj', '')}", flush=True)
     delete_app(pid)
     return rec
 
@@ -431,6 +580,20 @@ def main():
     total = len(RESULTS)
     passed = sum(1 for r in RESULTS if r["build"] == "done")
     print(f"\n==== TOTALT: {passed}/{total} byggen 'done' ====", flush=True)
+    if REPARERA:
+        lagade = sum(1 for r in RESULTS if r.get("efter_lagning", r["build"]) == "done")
+        print(f"==== EFTER LAGNING (högst {MAX_REPAIR}): {lagade}/{total} byggen 'done' ====", flush=True)
+    if ANDRA:
+        av = [r for r in RESULTS if "andring" in r]
+        ok = sum(1 for r in av if r["andring"] == "done" and r.get("andring_traff"))
+        print(f"==== ÄNDRINGAR: {ok}/{len(av)} byggda med ändringen på plats ====", flush=True)
+    gen = sorted(r["gen_s"] for r in RESULTS if r.get("generated"))
+    if gen:
+        print(f"Generering median {gen[len(gen) // 2]} s (min {gen[0]}, max {gen[-1]})", flush=True)
+    # Modellprov (2026-12-10): UT=<fil> skriver alla körningar som JSON för jämförelsen.
+    if os.environ.get("UT"):
+        with open(os.environ["UT"], "w", encoding="utf-8") as f:
+            json.dump({"modell": CHAT_MODEL, "korningar": RESULTS}, f, ensure_ascii=False, indent=1)
     if worst:
         print(f"Mallar med fel/flakiness att åtgärda: {worst}", flush=True)
     # exit 0 så CI inte bryts av modellvarians; resultatet läses ur tabellen

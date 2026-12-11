@@ -34,6 +34,7 @@ import json
 import os
 import re
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 
 from . import egress, npmregistry
 
@@ -82,6 +83,75 @@ VERSION_MAP: dict[str, str] = {
     "pdfjs-dist": "^4.7.76",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+}
+
+# Påhittade namn på riktiga paket -> det riktiga namnet (modellprovet 2026-12-11: Devstral skrev
+# 'vite-plugin-react@^4.3.1' två gånger av 22, och vite.config importerade ändå rätt paket).
+# Namn med ett entydigt riktigt paket som regeln för liknande namn (_LIKNANDE) inte fångar.
+# OBS: 'vite-plugin-react' FINNS i npm (ett gammalt tredjepartspaket, 4.0.1) – just därför byts
+# det i stället för att installeras: en modell som skriver det menar det officiella pluginet.
+PAKET_ALIAS: dict[str, str] = {
+    "vite-plugin-react": "@vitejs/plugin-react",
+    "@vite/plugin-react": "@vitejs/plugin-react",
+    "@vitejs/react": "@vitejs/plugin-react",
+}
+
+
+# ---- Skydd mot påhittade paketnamn ("slopsquatting", 2026-12-11) -----------------------
+# Modeller hittar på paketnamn som liknar kända (Gemma 4 31B: 'tailwind-css' för 'tailwindcss').
+# Ett sådant namn kan registreras av vem som helst, och förut släpptes ett paket utanför
+# allowlistan igenom med bara en varning om det fanns. Två lager, båda osynliga för en vanlig app:
+#   1) Ett namn som bara skiljer sig från ett tillåtet paket i skiljetecken/versaler
+#      ('tailwind-css', 'Chart-js', 'react_dom') byts mot det tillåtna (i _autofix, utan nät).
+#   2) Ett paket utanför allowlistan som registrerats i npm för mindre än NYTT_PAKET_DAGAR sedan
+#      stoppas (i _validate); nyregistrerade namn är hur sådana paket ser ut.
+NYTT_PAKET_DAGAR = 90
+
+
+def _lik_nyckel(namn: str) -> str:
+    """Namnet utan versaler och skiljetecken: 'tailwind-css' och 'tailwindcss' → 'tailwindcss'."""
+    return re.sub(r"[-_.]", "", (namn or "").lower())
+
+
+_LIKNANDE: dict[str, str] = {_lik_nyckel(n): n for n in ALLOWLIST}
+assert len(_LIKNANDE) == len(ALLOWLIST), "två allowlist-paket har samma lik-nyckel"
+
+
+def _alias_for(namn: str) -> str | None:
+    """Det tillåtna paket ett påhittat namn betyder, eller None (namnet är tillåtet/okänt)."""
+    if _dep_allowed(namn):
+        return None
+    if namn in PAKET_ALIAS:
+        return PAKET_ALIAS[namn]
+    ratt = _LIKNANDE.get(_lik_nyckel(namn))
+    return ratt if ratt and ratt != namn else None
+
+
+def _avstand(a: str, b: str, tak: int = 2) -> int:
+    """Levenshtein-avstånd, avbrutet vid tak+1 (räcker för att föreslå ett namn)."""
+    if abs(len(a) - len(b)) > tak:
+        return tak + 1
+    rad = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        ny = [i]
+        for j, cb in enumerate(b, 1):
+            ny.append(min(rad[j] + 1, ny[j - 1] + 1, rad[j - 1] + (ca != cb)))
+        if min(ny) > tak:
+            return tak + 1
+        rad = ny
+    return rad[-1]
+
+
+def _liknar(namn: str, tak: int = 2) -> str | None:
+    """Ett tillåtet paket med nästan samma namn (för felmeddelandet), eller None."""
+    nyckel = _lik_nyckel(namn)
+    if len(nyckel) < 4:
+        return None
+    bast = sorted((_avstand(nyckel, k, tak), n) for k, n in _LIKNANDE.items())
+    return bast[0][1] if bast and bast[0][0] <= tak and bast[0][1] != namn else None
+# Standardversioner för projektskalet (samma som _autofix lägger till när något saknas).
+SKAL_VERSIONER: dict[str, str] = {
+    "react": "^18.3.1", "react-dom": "^18.3.1", "vite": "^5.4.0", "@vitejs/plugin-react": "^4.3.1",
 }
 
 # Paket som kräver NATIVE kompilering -> går inte att installera i bygg-miljön (#7).
@@ -472,6 +542,20 @@ async def _npm_view_exists(spec: str, cwd: str | None = None, timeout: int = 25)
     T-2 (2026-11-23): frågar registrets HTTP-API i stället för att köra `npm view`, så att
     app-sandbox inte behöver Node. `cwd` används inte längre (kvar för anroparna)."""
     return await npmregistry.finns(spec, timeout=timeout)
+
+
+async def _dagar_sedan_registrerat(name: str, timeout: int = 25) -> int | None:
+    """Hur många dagar sedan paketet registrerades i npm, eller None om okänt (släpps som förut)."""
+    t = await npmregistry.skapad(name, timeout=timeout)
+    if not t:
+        return None
+    try:
+        skapad = datetime.fromisoformat(t.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if skapad.tzinfo is None:
+        skapad = skapad.replace(tzinfo=timezone.utc)
+    return max(0, (datetime.now(timezone.utc) - skapad).days)
 
 
 # ---- A-hård: deterministiska normaliseringar (auto-fix) ---------------------
@@ -893,8 +977,425 @@ def _ensure_react_entry(src_dir: str, react_app: bool, pkg: dict, rep: Report) -
     return True
 
 
+_RENDER_RE = re.compile(r"\b(?:createRoot|hydrateRoot)\s*\(|\bReactDOM\s*\.\s*render\s*\(|\brender\s*\(\s*<")
+_REACT_KALLA_RE = re.compile(r"""from\s+['"]react['"]|<[A-Z][\w.]*[\s/>]|return\s*\(\s*<""")
+
+
+def _ar_react_kalla(src_dir: str) -> bool:
+    """Finns React-källkod (en .jsx/.tsx-fil, eller en fil som importerar react)?"""
+    for path in _iter_source_files(src_dir):
+        if path.lower().endswith((".jsx", ".tsx")):
+            return True
+        try:
+            with open(path, encoding="utf-8") as fh:
+                if re.search(r"""from\s+['"]react['"]""", fh.read()):
+                    return True
+        except Exception:  # noqa: BLE001
+            continue
+    return False
+
+
+def bygg_projektskal(src_dir: str, rep: Report) -> dict | None:
+    """Saknad eller trasig package.json i en React-app: lägg standardskalet under modellens filer.
+
+    Modellen skriver ibland bara komponenterna (App.jsx, ev. CSS) och tolkar en kort beskrivning
+    som en ändring av en befintlig app. Utan package.json underkänns bygget, fast koden kan vara
+    hel. Modellprovet 2026-12-11: 5 av 45 misslyckade byggen. Skalet är Vite + React med samma
+    versioner som _autofix använder; beroenden ur en trasig package.json räddas när de går att
+    läsa ut. Resten (källimporter, index.html, main.jsx) gör _autofix som vanligt efteråt.
+    Rör bara package.json, och bara när det finns React-källkod (statiska appar går via /files)."""
+    if not _ar_react_kalla(src_dir):
+        return None
+    p = os.path.join(src_dir, "package.json")
+    raddade: dict[str, str] = {}
+    trasig = os.path.isfile(p)
+    if trasig:
+        try:
+            with open(p, encoding="utf-8") as fh:
+                text = fh.read()
+        except Exception:  # noqa: BLE001
+            text = ""
+        for namn, ver in re.findall(r'"((?:@[\w.-]+/)?[\w.-]+)"\s*:\s*"([~^<>=]*\d[\w.\-+]*|latest)"', text):
+            if namn not in ("version", "name") and _pkg_name_from_specifier(namn) == namn:
+                raddade[namn] = ver
+    namn = re.sub(r"[^a-z0-9-]+", "-", os.path.basename(os.path.normpath(src_dir)).lower()).strip("-") or "app"
+    pkg = {
+        "name": namn[:60], "private": True, "version": "0.0.0", "type": "module",
+        "scripts": {"dev": "vite", "build": "vite build", "preview": "vite preview"},
+        "dependencies": {"react": SKAL_VERSIONER["react"], "react-dom": SKAL_VERSIONER["react-dom"]},
+        "devDependencies": {"vite": SKAL_VERSIONER["vite"],
+                            "@vitejs/plugin-react": SKAL_VERSIONER["@vitejs/plugin-react"]},
+    }
+    for n, v in raddade.items():
+        if n not in pkg["dependencies"] and n not in pkg["devDependencies"]:
+            pkg["dependencies"][n] = v
+    _write_pkg(src_dir, pkg)
+    if trasig:
+        rep.notes.append("package.json gick inte att läsa – ersatte den med standardskalet (Vite + React)"
+                         + (f" och behöll {len(raddade)} beroenden." if raddade else "."))
+    else:
+        rep.notes.append("package.json saknades – lade in standardskalet (Vite + React) under appens filer.")
+    return pkg
+
+
+def _ratta_komponent_entry(src_dir: str, rep: Report) -> bool:
+    """index.html startar en komponentfil (oftast src/App.jsx) i stället för en entry som monterar den.
+
+    Komponenten exporteras men renderas aldrig, så #root förblir tom och rök-testet underkänner
+    ("tom sida"). Modellprovet 2026-12-11: 10 av 45 misslyckade byggen, alla med just
+    src="/src/App.jsx". Lagning: skapa src/main.jsx (eller .tsx) som monterar komponenten och peka
+    om index.html dit. Rör inget om filen själv renderar, saknar default-export, eller om en
+    befintlig main-fil inte monterar något (då är läget oklart)."""
+    idx = os.path.join(src_dir, "index.html")
+    if not os.path.isfile(idx):
+        return False
+    try:
+        with open(idx, encoding="utf-8") as fh:
+            html = fh.read()
+    except Exception:  # noqa: BLE001
+        return False
+    ref = _html_script_entry(html)
+    if not ref:
+        return False
+    m = next((x for x in _SCRIPT_SRC_RE.finditer(html) if _html_script_entry(x.group(0)) == ref), None)
+    if m is None:
+        return False
+    src_real = os.path.realpath(src_dir)
+    ref_abs = os.path.realpath(os.path.join(src_dir, ref.replace("/", os.sep)))
+    if os.path.commonpath([src_real, ref_abs]) != src_real or not os.path.isfile(ref_abs):
+        return False
+    try:
+        with open(ref_abs, encoding="utf-8") as fh:
+            kod = fh.read()
+    except Exception:  # noqa: BLE001
+        return False
+    if _RENDER_RE.search(kod) or not re.search(r"\bexport\s+default\b", kod) or not _REACT_KALLA_RE.search(kod):
+        return False
+    ext = os.path.splitext(ref_abs)[1].lower()
+    mal_rel = "src/main.tsx" if ext in (".tsx", ".ts") else "src/main.jsx"
+    mal = os.path.realpath(os.path.join(src_dir, mal_rel.replace("/", os.sep)))
+    if mal == ref_abs:
+        return False
+    mount = _index_mount_id_from_html(html)
+    if os.path.exists(mal):
+        try:
+            with open(mal, encoding="utf-8") as fh:
+                if not _RENDER_RE.search(fh.read()):
+                    return False
+        except Exception:  # noqa: BLE001
+            return False
+        skapad = False
+    else:
+        spec = os.path.relpath(ref_abs, os.path.dirname(mal)).replace(os.sep, "/")
+        spec = re.sub(r"\.(?:jsx|tsx|js|ts)$", "", spec)
+        if not spec.startswith("."):
+            spec = "./" + spec
+        bang = "!" if mal_rel.endswith(".tsx") else ""
+        try:
+            os.makedirs(os.path.dirname(mal), exist_ok=True)
+            with open(mal, "w", encoding="utf-8") as fh:
+                fh.write(
+                    "import React from 'react';\n"
+                    "import { createRoot } from 'react-dom/client';\n"
+                    f"import App from '{spec}';\n\n"
+                    f"createRoot(document.getElementById('{mount}'){bang}).render(\n"
+                    "  <React.StrictMode>\n"
+                    "    <App />\n"
+                    "  </React.StrictMode>,\n"
+                    ");\n"
+                )
+        except Exception:  # noqa: BLE001
+            return False
+        skapad = True
+    ny_html = html[:m.start(1)] + "/" + mal_rel + html[m.end(1):]
+    with open(idx, "w", encoding="utf-8") as fh:
+        fh.write(ny_html)
+    rep.notes.append(f"index.html startade komponenten {ref} direkt (inget monterades) – "
+                     + (f"skapade {mal_rel} som monterar den" if skapad else f"pekade om till {mal_rel}")
+                     + f" i #{mount}.")
+    return True
+
+
+def _normalisera_paketalias(src_dir: str, pkg: dict, rep: Report) -> bool:
+    """Byt påhittade paketnamn (PAKET_ALIAS och liknande namn, _alias_for) mot det riktiga,
+    i package.json och i importer."""
+    bytta: dict[str, str] = {}
+    for sect in ("dependencies", "devDependencies"):
+        sektion = pkg.get(sect)
+        if not isinstance(sektion, dict):
+            continue
+        for fel in list(sektion):
+            ratt = _alias_for(str(fel))
+            if not ratt:
+                continue
+            ver = sektion.pop(fel)
+            if ratt not in _all_deps(pkg):
+                sektion[ratt] = SKAL_VERSIONER.get(ratt) or VERSION_MAP.get(ratt) or str(ver)
+            rep.notes.append(f"bytte det påhittade paketet '{fel}' mot '{ratt}'.")
+            bytta[str(fel)] = ratt
+    andrat = bool(bytta)
+    if andrat:
+        monster = re.compile(r"""(['"])(%s)\1""" % "|".join(re.escape(k) for k in bytta))
+        filer = list(_iter_source_files(src_dir)) + [
+            os.path.join(src_dir, f) for f in os.listdir(src_dir) if re.match(r"vite\.config\.\w+$", f)]
+        for path in dict.fromkeys(filer):
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    kod = fh.read()
+                ny = monster.sub(lambda m: m.group(1) + bytta[m.group(2)] + m.group(1), kod)
+                if ny != kod:
+                    with open(path, "w", encoding="utf-8") as fh:
+                        fh.write(ny)
+            except Exception:  # noqa: BLE001
+                continue
+    return andrat
+
+
+def _chartjs_auto(src_dir: str, rep: Report) -> bool:
+    """Chart.js 4 kräver att varje diagramtyp registreras; modellerna glömmer controllers
+    ('"bar" is not a registered controller' i rök-testet). 'chart.js/auto' registrerar allt och
+    exporterar samma namn, så importen byts dit. Ett eget Chart.register() efteråt är ofarligt.
+    Filer som bara använder react-chartjs-2 får en sidoeffektimport av chart.js/auto."""
+    andrade: list[str] = []
+    for path in _iter_source_files(src_dir):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                kod = fh.read()
+        except Exception:  # noqa: BLE001
+            continue
+        ny = re.sub(r"""(\bfrom\s*|\bimport\s*)(['"])chart\.js\2""", r"\1\2chart.js/auto\2", kod)
+        if ny == kod and re.search(r"""from\s*['"]react-chartjs-2['"]""", kod) and "chart.js/auto" not in kod:
+            ny = "import 'chart.js/auto';\n" + kod
+        if ny != kod:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(ny)
+            andrade.append(os.path.relpath(path, src_dir).replace(os.sep, "/"))
+    if andrade:
+        rep.notes.append("Chart.js: importerar 'chart.js/auto' så att alla diagramtyper är registrerade ("
+                         + ", ".join(andrade[:5]) + ").")
+    return bool(andrade)
+
+
+_TW_CDN_TAGG = re.compile(
+    r"""[ \t]*<script\b[^>]*\bsrc\s*=\s*['"]https?://cdn\.tailwindcss\.com[^'"]*['"][^>]*>\s*</script>[ \t]*\r?\n?""", re.I)
+_TW_INLINE_CONFIG = re.compile(r"""[ \t]*<script\b[^>]*>\s*tailwind\.config\s*=[\s\S]*?</script>[ \t]*\r?\n?""", re.I)
+
+
+def _tailwind_fran_cdn(src_dir: str, rep: Report) -> bool:
+    """Tailwind via CDN-skriptet (cdn.tailwindcss.com) laddas aldrig i drift och fäller förkontrollen
+    (externt skript). Modellprovet 2026-12-11: 12 av Gemma 4 26B:s 13 fel. Lagning: ta bort taggen
+    (och ett inline `tailwind.config = …`, som annars ger ReferenceError), lägg `@import "tailwindcss"`
+    i src/tailwind.css och importera den i appens entry. Byggboxen (ai_studio.mjs, medTailwind)
+    installerar sedan Tailwind 4 och PostCSS i jobbkopian. Rör inget om entryn inte går att hitta."""
+    idx = os.path.join(src_dir, "index.html")
+    if not os.path.isfile(idx):
+        return False
+    try:
+        with open(idx, encoding="utf-8") as fh:
+            html = fh.read()
+    except Exception:  # noqa: BLE001
+        return False
+    if not _TW_CDN_TAGG.search(html):
+        return False
+    ny_html = _TW_CDN_TAGG.sub("", html)
+    egen_config = bool(_TW_INLINE_CONFIG.search(ny_html))
+    ny_html = _TW_INLINE_CONFIG.sub("", ny_html)
+    ref = _html_script_entry(ny_html) or _find_entry(src_dir)
+    if not ref:
+        return False
+    src_real = os.path.realpath(src_dir)
+    entry = os.path.realpath(os.path.join(src_dir, ref.replace("/", os.sep)))
+    if os.path.commonpath([src_real, entry]) != src_real or not os.path.isfile(entry):
+        return False
+    css = os.path.join(src_dir, "src", "tailwind.css")
+    try:
+        if not os.path.exists(css):
+            os.makedirs(os.path.dirname(css), exist_ok=True)
+            with open(css, "w", encoding="utf-8") as fh:
+                fh.write('@import "tailwindcss";\n')
+        spec = os.path.relpath(os.path.realpath(css), os.path.dirname(entry)).replace(os.sep, "/")
+        if not spec.startswith("."):
+            spec = "./" + spec
+        with open(entry, encoding="utf-8") as fh:
+            kod = fh.read()
+        if "tailwind.css" not in kod:
+            with open(entry, "w", encoding="utf-8") as fh:
+                fh.write(f"import '{spec}';\n" + kod)
+        with open(idx, "w", encoding="utf-8") as fh:
+            fh.write(ny_html)
+    except Exception:  # noqa: BLE001
+        return False
+    rep.notes.append("Tailwind laddades från CDN (fungerar inte i drift) – byggs nu in via src/tailwind.css"
+                     + (" (egen tailwind.config i index.html togs bort)." if egen_config else "."))
+    return True
+
+
+# ---- Modellprovet 2026-12-11, andra omgången: fel som återbygget lämnade kvar ----------------
+
+_TEXTFIL_EXT = (".html", ".htm", ".css", ".json", ".md", ".svg") + SRC_EXT
+_CDATA_HELT = re.compile(r"\A(\s*)<!\[CDATA\[(.*)\]\]>(\s*)\Z", re.S)
+
+
+def _hoppa_katalog(root: str, d: str, src_dir: str) -> bool:
+    return d in ("node_modules", "dist", "build", "out", ".git") or (root == src_dir and d in PLATTFORMSKATALOGER)
+
+
+def _packa_upp_cdata(src_dir: str, rep: Report) -> bool:
+    """En fil vars HELA innehåll är `<![CDATA[ … ]]>` har fått med XML-omslaget från modellens
+    svarsformat (boltAction). Omslaget hör inte till filen: Vite kan inte läsa index.html och
+    bygget faller med ett tomt 'error during build:'. Modellprovet 2026-12-11: 6 av Qwen3-Coder-
+    Nexts 8 kvarvarande fel, och inga andra filer i provet hade CDATA. Bara omslag runt hela
+    filen tas bort; CDATA mitt i en fil (t.ex. i en SVG) rörs inte."""
+    andrade: list[str] = []
+    for root, dirs, files in os.walk(src_dir):
+        dirs[:] = [d for d in dirs if not _hoppa_katalog(root, d, src_dir)]
+        for f in files:
+            if not f.lower().endswith(_TEXTFIL_EXT):
+                continue
+            path = os.path.join(root, f)
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    kod = fh.read()
+            except Exception:  # noqa: BLE001
+                continue
+            m = _CDATA_HELT.match(kod)
+            if not m or "]]>" in m.group(2):
+                continue  # flera CDATA-block = inte ett omslag
+            inne = m.group(2)
+            if inne.startswith("\n"):
+                inne = inne[1:]
+            if not inne.endswith("\n"):
+                inne += "\n"
+            try:
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(inne)
+            except Exception:  # noqa: BLE001
+                continue
+            andrade.append(os.path.relpath(path, src_dir).replace(os.sep, "/"))
+    if andrade:
+        rep.notes.append("tog bort XML-omslaget <![CDATA[ … ]]> runt " + ", ".join(sorted(andrade)[:5])
+                         + " (följde med från svarsformatet).")
+    return bool(andrade)
+
+
+_IMPORT_FRAN_RE = re.compile(r"""^[ \t]*import\s+([^'";]+?)\s+from\s+(['"])(\.\.?/[^'"]+)\2""", re.M)
+_MODUL_EXT = (".jsx", ".js", ".tsx", ".ts", ".mjs")
+
+
+def _los_lokal_modul(fran: str, spec: str, src_real: str) -> str | None:
+    bas = os.path.realpath(os.path.join(os.path.dirname(fran), spec))
+    if os.path.commonpath([src_real, bas]) != src_real:
+        return None
+    kandidater = [bas] if bas.endswith(_MODUL_EXT) else []
+    kandidater += [bas + e for e in _MODUL_EXT] + [os.path.join(bas, "index" + e) for e in _MODUL_EXT]
+    for k in kandidater:
+        if os.path.isfile(k):
+            return k
+    return None
+
+
+def _namngivna_exporter(kod: str) -> set[str] | None:
+    """Namn modulen exporterar med namn; None om den har `export *` (då vet vi inte)."""
+    if re.search(r"^\s*export\s*\*", kod, re.M):
+        return None
+    namn = set(re.findall(
+        r"^\s*export\s+(?:declare\s+)?(?:async\s+)?(?:function\*?|class|const|let|var|enum|interface|type)\s+([A-Za-z_$][\w$]*)",
+        kod, re.M))
+    for m in re.finditer(r"\bexport\s*\{([^}]*)\}", kod):
+        for bit in m.group(1).split(","):
+            bit = bit.strip()
+            if bit:
+                namn.add(bit.split(" as ")[-1].strip())
+    return namn
+
+
+def _har_default_export(kod: str) -> bool:
+    return bool(re.search(r"\bexport\s+default\b", kod) or re.search(r"\bas\s+default\b", kod))
+
+
+def _deklarerad_pa_toppniva(kod: str, namn: str) -> bool:
+    """`namn` deklareras i kolumn 0 (toppnivå i formaterad kod): function/class/const/let/var,
+    med eller utan `export default` framför function/class."""
+    return bool(re.search(
+        rf"^(?:export\s+default\s+)?(?:async\s+)?(?:function\*?|class|const|let|var)\s+{re.escape(namn)}\b",
+        kod, re.M))
+
+
+def _exportera_deklarerade_namn(src_dir: str, rep: Report) -> bool:
+    """Import och export som inte stämmer, när målfilen redan HAR det som efterfrågas under exakt
+    det namnet – bara exporten saknas:
+      * `import { X } from './Y'` där Y deklarerar X på toppnivå (ofta `export default function X`)
+        men inte exporterar X med namn  ->  `export { X };` läggs sist i Y.
+      * `import X from './Y'` där Y saknar default-export men deklarerar X på toppnivå
+        ->  `export default X;` läggs sist i Y.
+    Inget annat ändras: finns inte namnet i målfilen (eller har den `export *`) är det modellens
+    riktiga fel och lämnas åt reparationsloopen. Modellprovet 2026-12-11 (glm47 main.jsx -> App,
+    nanbeige FRAGOR)."""
+    src_real = os.path.realpath(src_dir)
+    tillagg: dict[str, dict[str, set[str] | bool]] = {}
+    for path in _iter_source_files(src_dir):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                kod = fh.read()
+        except Exception:  # noqa: BLE001
+            continue
+        for m in _IMPORT_FRAN_RE.finditer(kod):
+            klausul, spec = m.group(1).strip(), m.group(3)
+            if klausul.startswith(("type ", "*")):
+                continue
+            mal = _los_lokal_modul(path, spec, src_real)
+            if not mal or os.path.realpath(mal) == os.path.realpath(path):
+                continue
+            try:
+                with open(mal, encoding="utf-8") as fh:
+                    malkod = fh.read()
+            except Exception:  # noqa: BLE001
+                continue
+            namngivna = _namngivna_exporter(malkod)
+            if namngivna is None:
+                continue
+            t = tillagg.setdefault(mal, {"namn": set(), "default": False})
+            km = re.search(r"\{([^}]*)\}", klausul)
+            if km:
+                for bit in km.group(1).split(","):
+                    n = bit.strip().split(" as ")[0].strip()
+                    if n and n.isidentifier() and n != "default" and n not in namngivna \
+                            and _deklarerad_pa_toppniva(malkod, n):
+                        t["namn"].add(n)
+            standard = klausul.split("{")[0].strip().rstrip(",").strip()
+            if standard and standard.isidentifier() and not _har_default_export(malkod) \
+                    and _deklarerad_pa_toppniva(malkod, standard):
+                t["default"] = standard
+    andrat = False
+    for mal, t in tillagg.items():
+        rader = []
+        if t["namn"]:
+            rader.append("export { " + ", ".join(sorted(t["namn"])) + " };")
+        if t["default"]:
+            rader.append(f"export default {t['default']};")
+        if not rader:
+            continue
+        try:
+            with open(mal, encoding="utf-8") as fh:
+                kod = fh.read()
+            with open(mal, "w", encoding="utf-8") as fh:
+                fh.write(kod.rstrip("\n") + "\n\n" + "\n".join(rader) + "\n")
+        except Exception:  # noqa: BLE001
+            continue
+        rel = os.path.relpath(mal, src_dir).replace(os.sep, "/")
+        rep.notes.append(f"{rel}: lade till {' '.join(rader)} (namnet fanns i filen men exporterades inte "
+                         "så som det importerades).")
+        andrat = True
+    return andrat
+
+
 def _autofix(src_dir: str, pkg: dict, rep: Report) -> None:
     changed = False
+
+    # 0) Påhittade paketnamn med ett entydigt riktigt paket (PAKET_ALIAS) byts innan något annat
+    #    läser beroendelistan, så att steg 1 ser det riktiga namnet. Modellprovet 2026-12-11.
+    if _normalisera_paketalias(src_dir, pkg, rep):
+        changed = True
 
     # 1) Säkerställ vite-verktyg i devDependencies (annars 'vite build' kraschar).
     deps = _all_deps(pkg)
@@ -979,12 +1480,28 @@ def _autofix(src_dir: str, pkg: dict, rep: Report) -> None:
     #     'Could not resolve "./App.css"'. Gäller alla projekt (inte bara React). Se #32.
     _ensure_local_css_imports(src_dir, rep)
 
+    # 1e2) Modellprovet 2026-12-11, andra omgången (41 kvarvarande fel efter återbygget):
+    #      XML-omslaget <![CDATA[ … ]]> runt en hel fil och import/export som
+    #      inte stämmer fast namnet finns i målfilen. Före 1f, som läser index.html och entryn.
+    _packa_upp_cdata(src_dir, rep)
+    _exportera_deklarerade_namn(src_dir, rep)
+
     # 1f) Skapa saknad React-entry (src/main.jsx o.dyl.) när index.html refererar den men
     #     modellen aldrig skrev filen (eller både index.html OCH entry saknas men App finns).
     #     Utan entryn monteras appen aldrig -> #root tom -> rök-testet underkänner. MÅSTE köra
     #     före steg 3 så att index.html-genereringen hittar den nya entryn. Se #40.
+    #     Först: index.html som startar en komponentfil direkt (src="/src/App.jsx") pekas om till en
+    #     monterande main.jsx (modellprovet 2026-12-11: 10 av 45 misslyckade byggen).
     if react_app:
+        _ratta_komponent_entry(src_dir, rep)
         _ensure_react_entry(src_dir, react_app, pkg, rep)
+
+    # 1h) Tailwind via CDN-skriptet byggs in i stället (modellprovet 2026-12-11).
+    _tailwind_fran_cdn(src_dir, rep)
+
+    # 1g) Chart.js: 'chart.js/auto' registrerar alla diagramtyper (modellprovet 2026-12-11).
+    if "chart.js" in _all_deps(pkg) or "react-chartjs-2" in _all_deps(pkg):
+        _chartjs_auto(src_dir, rep)
 
     # 2) ESM/CJS: när type:module krockar *.config.js med module.exports -> döp om .cjs.
     if pkg.get("type") == "module":
@@ -1074,14 +1591,86 @@ def _blocked_dep_errors(deps: dict[str, str]) -> list[str]:
     return errs
 
 
+_DEP_FALT = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
+
+
+def _namn_ur_nyckel(nyckel: str) -> str:
+    """'react@^18' → 'react', '@s/x@1' → '@s/x' (nycklar i overrides kan ha en range)."""
+    return npmregistry.split_spec(nyckel)[0]
+
+
+def _overrides(varde, foralder: str | None, ut: list[tuple[str, str]]) -> None:
+    """Plocka (namn, version) ur npm:s overrides, som kan vara nästlade; '.' = föräldern själv."""
+    if not isinstance(varde, dict):
+        return
+    for k, v in varde.items():
+        namn = foralder if k == "." else _namn_ur_nyckel(str(k))
+        if isinstance(v, str) and namn:
+            ut.append((namn, v))
+        elif isinstance(v, dict):
+            _overrides(v, namn, ut)
+
+
+def _beroenden_att_kontrollera(src_dir: str, pkg: dict, deps: dict[str, str]) -> list[tuple[str, str, str]]:
+    """Allt npm kan installera ur källkoden, som (visas som, paketnamn, version).
+
+    Förut lästes bara dependencies/devDependencies i rot-package.json (variantskanningen 2026-12-11).
+    Nu också: optionalDependencies, peerDependencies (npm 7+ installerar rotens peers), overrides,
+    alla package.json längre ner i trädet (workspaces och file:-paket) och npm-alias
+    ('"react": "npm:annat@1"' installerar 'annat' under namnet react – målet kontrolleras)."""
+    par: list[tuple[str, str]] = list(deps.items())
+    for falt in ("optionalDependencies", "peerDependencies"):
+        if isinstance(pkg.get(falt), dict):
+            par += [(str(k), str(v)) for k, v in pkg[falt].items()]
+    _overrides(pkg.get("overrides"), None, par)
+    # Inre package.json installeras bara via workspaces eller file:/link: – annars rörs de inte
+    # (t.ex. en Replit-imports servermapp, som inte byggs).
+    rot = os.path.realpath(src_dir)
+    lokala = set()
+    for _, v in par:
+        if v.startswith(("file:", "link:")):
+            mal = os.path.realpath(os.path.join(src_dir, v.split(":", 1)[1]))
+            if mal.startswith(rot + os.sep):
+                lokala.add(mal)
+    alla = bool(pkg.get("workspaces"))
+    for root, dirs, files in os.walk(src_dir):
+        dirs[:] = [d for d in dirs if d not in ("node_modules", "dist", "build", "out", ".git")]
+        if "package.json" not in files or os.path.realpath(root) == rot:
+            continue
+        if not (alla or os.path.realpath(root) in lokala):
+            continue
+        try:
+            with open(os.path.join(root, "package.json"), encoding="utf-8") as fh:
+                inre = json.load(fh)
+        except Exception:  # noqa: BLE001 — trasig inre package.json: npm faller själv
+            continue
+        if isinstance(inre, dict):
+            for falt in _DEP_FALT:
+                if isinstance(inre.get(falt), dict):
+                    par += [(str(k), str(v)) for k, v in inre[falt].items()]
+            _overrides(inre.get("overrides"), None, par)
+    ut: list[tuple[str, str, str]] = []
+    for namn, ver in par:
+        if ver.startswith("npm:"):
+            mal, mal_ver = npmregistry.split_spec(ver[4:])
+            ut.append((f"{namn} (alias för {mal})", mal, mal_ver))
+        else:
+            ut.append((namn, namn, ver))
+    return list(dict.fromkeys(ut))
+
+
 async def _validate(src_dir: str, pkg: dict, rep: Report, open_lane: bool = False) -> None:
     deps = _all_deps(pkg)
     if fran_replit(src_dir):
         # Serverpaketen tas bort ur byggets kopia (plattformar.mjs); bara klienten byggs.
         deps = {n: v for n, v in deps.items() if not replit_serverpaket(n)}
+    kontroll = _beroenden_att_kontrollera(src_dir, pkg, deps)
 
     # 1) Beroende-baserade hårda block: backend (#11), native (#7), Expo/RN (#394).
     rep.errors.extend(_blocked_dep_errors(deps))
+    extra = {n: v for _, n, v in kontroll if n not in deps}
+    if extra:
+        rep.errors.extend(_blocked_dep_errors(extra))
 
     # 2) Backend/Expo via kodmönster (även utan avslöjande beroende).
     for path in _iter_source_files(src_dir):
@@ -1250,16 +1839,28 @@ async def _validate(src_dir: str, pkg: dict, rep: Report, open_lane: bool = Fals
                 "bryt ut den del du ändrar till en egen fil.")
         break
 
-    # 4) Beroenden: hybrid (allowlist + existens-check).
-    for name, ver in deps.items():
+    # 4) Beroenden: hybrid (allowlist + existens-check + ålder, se "Skydd mot påhittade paketnamn").
+    for visas, name, ver in kontroll:
         if _dep_allowed(name):
             continue
         spec = name if (not ver or ver in ("*", "latest", "next") or ver.startswith(SKIP_SPEC_PREFIX)) else f"{name}@{ver}"
         exists = await _npm_view_exists(spec, src_dir)
+        liknar = _liknar(name)
+        paket, name = name, visas   # felet visar aliaset (så att reparationsloopen hittar raden)
         if exists is False:
-            rep.errors.append(f"Beroendet '{spec}' finns inte i npm-registret (paket/version saknas).")
+            tips = f" Menade du '{liknar}'?" if liknar else ""
+            rep.errors.append(f"Beroendet '{spec}' finns inte i npm-registret (paket/version saknas).{tips}")
         elif exists is True:
-            rep.warnings.append(f"Beroendet '{name}' ar utanfor allowlist men finns (flaggat for granskning).")
+            dagar = await _dagar_sedan_registrerat(paket)
+            if dagar is not None and dagar < NYTT_PAKET_DAGAR:
+                ers = f"'{liknar}'" if liknar else "ett känt paket eller egen kod"
+                rep.errors.append(
+                    f"Beroendet '{name}' registrerades i npm för {dagar} dagar sedan och är inte ett av de "
+                    f"kända paketen. Nya paket med namn som liknar kända är ett vanligt sätt att smyga in "
+                    f"skadlig kod. Använd {ers} i stället.")
+            else:
+                lik = f" (liknar '{liknar}')" if liknar else ""
+                rep.warnings.append(f"Beroendet '{name}' ar utanfor allowlist men finns{lik} (flaggat for granskning).")
         else:
             rep.warnings.append(f"Kunde inte verifiera beroendet '{spec}' mot registret (slapps igenom).")
 
@@ -1270,8 +1871,11 @@ async def preflight(src_dir: str, open_lane: bool = False, serverfunktioner: boo
     rep = Report()
     pkg = _read_pkg(src_dir)
     if pkg is None:
-        # Ingen/trasig package.json: statisk app hanteras inte här (gar via /files),
-        # men om vi hamnar här saknas byggunderlag.
+        # Ingen/trasig package.json: statisk app hanteras inte här (gar via /files). Finns
+        # React-källkod läggs standardskalet under (modellprovet 2026-12-11), annars saknas
+        # byggunderlag.
+        pkg = bygg_projektskal(src_dir, rep)
+    if pkg is None:
         rep.errors.append("package.json saknas eller ar trasig — kan inte bygga.")
         return rep
     replit_till_rot(src_dir, rep)

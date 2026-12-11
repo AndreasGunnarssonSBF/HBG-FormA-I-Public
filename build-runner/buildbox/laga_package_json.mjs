@@ -86,8 +86,8 @@ function nyAdress(adress, namn) {
   return `${NPM}${namn}/-/${fil}`;
 }
 
-export function lagaLasfil(rot) {
-  const p = join(rot, 'package-lock.json');
+export function lagaLasfil(rot, filnamn = 'package-lock.json') {
+  const p = join(rot, filnamn);
   let lock;
   try { lock = JSON.parse(readFileSync(p, 'utf8')); } catch { return null; }
   const vardar = new Set();
@@ -112,9 +112,100 @@ export function lagaLasfil(rot) {
   return { borttagen: false, vardar: [...vardar], omskrivna };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  for (const p of laga(process.cwd())) console.log(`package.json: avslutande kommatecken borttagna i ${p}`);
-  const l = lagaLasfil(process.cwd());
-  if (l?.borttagen) console.log(`package-lock.json: pekade på ${l.vardar.join(', ')}; låsfilen används inte i kopian`);
-  else if (l) console.log(`package-lock.json: ${l.omskrivna} adresser till ${l.vardar.join(', ')} pekar nu på registry.npmjs.org`);
+// ---------------------------------------------------------------- rätt paket bakom adressen
+// Förkontrollen (appcheck.py) granskar NAMNEN i package.json, men npm hämtar det låsfilen
+// pekar på. En post "node_modules/react" med "resolved" till ett ANNAT pakets tarboll på
+// registry.npmjs.org gick förbi allt: npm-proxy släpper registret, integrity stämmer med den
+// tarbollen, och paketet installerades under ett tillåtet namn (skanning 2026-12-11). Varje
+// adress måste därför vara exakt npm:s egen för namnet och versionen:
+//   https://registry.npmjs.org/<namn>/-/<basnamn>-<version>.tgz   (@s/x → /@s/x/-/x-<v>.tgz)
+// Stämmer en post inte används låsfilen inte i kopian och npm löser fritt ur package.json, som
+// förkontrollen har granskat – samma väg som `borttagen` ovan. Ingen spärr: bygget går vidare.
+// Gäller både package-lock.json och npm-shrinkwrap.json (som npm läser före package-lock.json).
+const LASFILER = ['npm-shrinkwrap.json', 'package-lock.json'];
+const VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]*$/;
+
+export function vantadAdress(namn, version) {
+  if (typeof namn !== 'string' || typeof version !== 'string' || !VERSION.test(version)) return null;
+  if (!/^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/i.test(namn)) return null;
+  return `${NPM}${namn}/-/${namn.split('/').pop()}-${version}.tgz`;
 }
+
+// Lokal länk (arbetsytor, "link": true): en relativ sökväg inne i projektet, ingen hämtning.
+function lokalLank(post) {
+  const r = post.resolved;
+  return post.link === true && !r.includes(':') && !r.startsWith('/') && !r.split(/[\\/]/).includes('..');
+}
+
+function postFel(post, namn) {
+  if (!post || typeof post !== 'object') return null;
+  if (post.resolved === undefined) {
+    // Utan adress hämtar npm <namn>@<version> från registret; en URL eller ett alias i
+    // "version" skulle ta en annan väg.
+    return post.version === undefined || (typeof post.version === 'string' && VERSION.test(post.version))
+      ? null : `${namn}: version ${JSON.stringify(post.version)}`;
+  }
+  if (typeof post.resolved === 'string' && lokalLank(post)) return null;
+  const vantad = vantadAdress(namn, post.version);
+  return vantad && post.resolved === vantad ? null : `${namn}: ${post.resolved}`;
+}
+
+export function felIPaketadresser(lock) {
+  const fel = [];
+  if (!lock || typeof lock !== 'object') return ['låsfilen är inte ett objekt'];
+  for (const [nyckel, post] of Object.entries(lock.packages || {})) {
+    if (!nyckel) continue;                                     // "" = projektet självt
+    const f = postFel(post, paketnamn(nyckel));
+    if (f) fel.push(f);
+  }
+  const v1 = (deps, djup = 0) => {
+    if (djup > 50) { fel.push('dependencies: för djup'); return; }
+    for (const [namn, post] of Object.entries(deps || {})) {
+      const f = postFel(post, namn);
+      if (f) fel.push(f);
+      v1(post?.dependencies, djup + 1);
+    }
+  };
+  v1(lock.dependencies);
+  return fel;
+}
+
+// Kör efter lagaLasfil (som skriver om andra värdar till npm). Returnerar de låsfiler som togs
+// bort, med de första avvikande posterna.
+export function kontrolleraLasfiler(rot) {
+  const borttagna = [];
+  for (const filnamn of LASFILER) {
+    const p = join(rot, filnamn);
+    let text;
+    try { text = readFileSync(p, 'utf8'); } catch { continue; }   // filen finns inte
+    let fel;
+    try { fel = felIPaketadresser(JSON.parse(text)); } catch { fel = ['går inte att läsa som JSON']; }
+    if (!fel.length) continue;
+    rmSync(p, { force: true });
+    borttagna.push({ fil: filnamn, fel });
+  }
+  return borttagna;
+}
+
+function huvud(rot) {
+  try {
+    for (const p of laga(rot)) console.log(`package.json: avslutande kommatecken borttagna i ${p}`);
+  } catch (e) { console.log(`package.json: kunde inte lagas (${e?.message ?? e})`); }
+  try {
+    for (const filnamn of LASFILER) {
+      const l = lagaLasfil(rot, filnamn);
+      if (l?.borttagen) console.log(`${filnamn}: pekade på ${l.vardar.join(', ')}; låsfilen används inte i kopian`);
+      else if (l) console.log(`${filnamn}: ${l.omskrivna} adresser till ${l.vardar.join(', ')} pekar nu på registry.npmjs.org`);
+    }
+    for (const { fil, fel } of kontrolleraLasfiler(rot)) {
+      console.log(`VARNING ${fil}: ${fel.length} paket pekar inte på npm:s egen tarboll för namnet `
+        + `(t.ex. ${fel.slice(0, 3).join('; ')}); låsfilen används inte i kopian, npm löser ur package.json`);
+    }
+  } catch (e) {
+    // Fail-closed: kunde låsfilerna inte prövas används de inte (build.sh kör skriptet med || true).
+    for (const filnamn of LASFILER) rmSync(join(rot, filnamn), { force: true });
+    console.log(`VARNING låsfilerna kunde inte prövas (${e?.message ?? e}); de används inte i kopian`);
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) huvud(process.cwd());

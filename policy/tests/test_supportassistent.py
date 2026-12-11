@@ -170,12 +170,19 @@ def test_laga_status_visar_bara_utvalda_falt(monkeypatch):
     rad = {"id": "0123456789ab", "status": "klart", "stage": "klart", "result": "fixat", "verdict": "BUGG_FIXAD",
            "summary": "Lagat", "pr_url": "https://example.invalid/pr/1", "user_email": "x@exempelby.se",
            "description": "hemligt", "log": "[t1] ett\n[t2] två\n", "stages": ["mottaget", "klart"]}
-    monkeypatch.setattr(support_router.httpx, "get", lambda url, **k: _Svar(200, rad))
+    anrop = []
+
+    def get(url, **k):
+        anrop.append((url, k))
+        return _Svar(200, rad)
+    monkeypatch.setattr(support_router.httpx, "get", get)
     assert client.get("/support-api/laga/0123456789ab", headers=h(VANLIG)).status_code == 403
     assert client.get("/support-api/laga/..%2Fhealth", headers=h(ADMIN)).status_code == 404
     svar = client.get("/support-api/laga/0123456789ab", headers=h(ADMIN)).json()
     assert svar["result"] == "fixat" and svar["logg"] == ["[t1] ett", "[t2] två"]
     assert "description" not in svar and "user_email" not in svar
+    # Felfixaren visar bara ärendet för behöriga: teknikerns identitet måste följa med.
+    assert anrop and anrop[-1][1]["headers"] == {"X-Auth-Request-Email": ADMIN}
 
 
 def test_systemprompten_beskriver_lagningsforslaget():

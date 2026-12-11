@@ -5,3 +5,4 @@ httpx
 python-multipart        # krävs av ./ai/transcribe (UploadFile) — FastAPI vägrar starta utan
 pyyaml                  # kopplingar.py läser config/kopplingar.yaml
 cryptography            # kopplingskallor.py: Google-tjänstekontots JWT (RS256), utan Googles SDK
+spylls                  # sprakkoll.py: läser Hunspell-ordlistorna (ren Python, inga beroenden)

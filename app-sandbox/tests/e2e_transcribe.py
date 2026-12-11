@@ -89,7 +89,8 @@ def _first_project_id() -> str | None:
             data = json.loads(r.read())
     except Exception:
         return None
-    items = data.get("appar") or data.get("apps") or data if isinstance(data, list) else []
+    # Parentesen är poängen: utan den blev ett dict-svar alltid [] (villkorsuttrycket band svagast).
+    items = data if isinstance(data, list) else (data.get("appar") or data.get("apps") or [])
     for it in (items if isinstance(items, list) else []):
         pid = it.get("id") if isinstance(it, dict) else None
         if pid:

@@ -118,6 +118,17 @@ const server = http.createServer(async (req, res) => {
     res.end('{"message":"Appens gamla server finns inte i FormA(I)."}');
     return;
   }
+  // Lista en samling (GET ./data/<samling>, 2026-12-11): i drift svarar formai-data ALLTID
+  // { records: [...] } — en tom samling ger { records: [] }, aldrig null (main.py list_records).
+  // Bara en enskild post som saknas blir 404 → null i app-sandbox (runtime.py data_proxy).
+  // Förut fick listan också null, och appar som skriver `data.records ?? []` (riktigt i drift)
+  // föll i rök-testet med "Cannot read properties of null (reading 'records')" — modellprovet
+  // på testservern visade det hos fyra av sex modeller.
+  if (req.method === 'GET' && /^\/data\/[^/_][^/]*\/?$/.test(path0)) {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end('{"records":[]}');
+    return;
+  }
   if (/^\/(data|ai)(\/|$)/.test(path0)) {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end('null');

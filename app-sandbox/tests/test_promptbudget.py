@@ -12,7 +12,7 @@ att man låstes ute från den.
 from __future__ import annotations
 
 from app import generate
-from tests.test_prompt_budget import _DeadClient, _collect
+from test_prompt_budget import _DeadClient, _collect  # tests/ har ingen __init__.py: pytest lägger mappen själv på sys.path
 
 
 def _tur(roll: str, tecken: int) -> dict:

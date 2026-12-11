@@ -172,11 +172,13 @@ def laga(body: Laga, cf_access_authenticated_user_email: str | None = Header(def
 @router.get("/support-api/laga/{rid}")
 def laga_status(rid: str, cf_access_authenticated_user_email: str | None = Header(default=None),
                 x_auth_request_email: str | None = Header(default=None)) -> dict:
-    _admin(cf_access_authenticated_user_email, x_auth_request_email)
+    vem = _admin(cf_access_authenticated_user_email, x_auth_request_email)
     if not _RID.match(rid):
         raise HTTPException(status_code=404, detail="Ärendet finns inte.")
     try:
-        r = httpx.get(f"{FIXER_URL}/report/{rid}", timeout=10)
+        # Felfixaren visar ett ärende bara för anmälaren, "Gäller användare" och admins
+        # (2026-12-11) — teknikerns identitet följer med, som vid POST.
+        r = httpx.get(f"{FIXER_URL}/report/{rid}", headers={"X-Auth-Request-Email": vem}, timeout=10)
     except httpx.HTTPError as e:
         raise HTTPException(status_code=502, detail=f"Felfixaren svarar inte ({type(e).__name__}).") from e
     if r.status_code != 200:

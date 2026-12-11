@@ -16,7 +16,7 @@ informationssäkerhet och sin konsekvensbedömning (DPIA). Läs [BESLUT.md](BESL
 [SAKERHET.md](SAKERHET.md) innan ni börjar.
 
 Frågor, erfarenheter och förslag tar vi gärna emot på
-[Dela Digitalt](https://deladigitalt.se/delameddig?visakort=4076), offentliga sektorns
+[Dela Digitalt](https://deladigitalt.se/delameddig?visakort=4205), offentliga sektorns
 mötesplats för att dela digitalt utvecklingsarbete, och som GitHub Issues här i repot. Vi lovar
 inte att svara.
 

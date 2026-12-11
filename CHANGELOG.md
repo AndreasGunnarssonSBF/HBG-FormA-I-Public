@@ -3,6 +3,11 @@
 Varje version som publiceras här får en post: vad som är nytt, vad som ändrats, vad den som
 uppdaterar måste göra. Säkerhetsrättningar märks **Säkerhet**.
 
+## 1.0.5 – länk till FormA(I)-kortet
+
+- `README.md`: länken till Dela Digitalt går nu till kortet om FormA(I) (4205) i stället för
+  det tidigare kortet om vibekodning. Ingen ändring i koden.
+
 ## 1.0.4 – kontaktväg
 
 - `README.md`: frågor och förslag tas emot på Dela Digitalt och som GitHub Issues. Ingen

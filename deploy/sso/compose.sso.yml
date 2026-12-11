@@ -166,7 +166,7 @@ services:
   # flit — omstart = alla loggas ut (8 h-sessioner), inga tokens på disk. Sessionerna är
   # dessutom krypterade med en nyckel som bara finns i användarens cookie.
   oauth2-redis:
-    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    image: redis:8.12.0-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
     restart: unless-stopped
     logging: {driver: json-file, options: {max-size: "20m", max-file: "5"}}   # F-DRI-03: loggtak
     # F-SAK-12 (2026-11-23): som användaren redis (uid 999) i stället för root, så att

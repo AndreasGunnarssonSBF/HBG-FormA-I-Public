@@ -1,7 +1,7 @@
 # T-1 (2026-11-23): Node 22. node 20 är EOL sedan april 2026 och får inga nya images.
 # Samma digest som forma-ui:s byggsteg. `apt-get upgrade` tar in Debians säkerhetsrättelser
 # som kommit efter att basen byggdes (perl-base, libgnutls30, tar m.fl., rapport 13).
-FROM node:22-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee
+FROM node:25-slim@sha256:81db02c4b671288a03915da9534dbd54f96d0e7c24d80ccc54f5b36b2e684370
 # Förbakad, vettad verktygskedja + Playwright/Chromium för rök-test. Verktygen bakas in
 # så att app-bygget kan köras med --ignore-scripts utan att vite/esbuild saknar binärer.
 RUN apt-get update && apt-get upgrade -y \

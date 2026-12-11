@@ -2,7 +2,7 @@
 # git: agenten jobbar i git worktree. openssh-client: triggar EN forcerad host-sida-
 # deploy-kommando över SSH (fas 4) — INGEN docker-socket/docker-cli i containern;
 # se app/deploy.py + scripts/felfixare_deploy.sh för säkerhetsmodellen.
-FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 # Debians säkerhetsrättelser (2026-11-23): python:3.12-slim har ingen nyare digest än den
 # ovan, men Debian har rättat zlib1g (1:1.3.1-1+deb13u1), openssl och libc6 efter den.
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*

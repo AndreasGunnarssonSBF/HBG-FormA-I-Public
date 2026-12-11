@@ -13,8 +13,12 @@ Koden delas i befintligt skick under [EUPL-1.2](LICENSE). Den kommer utan suppor
 för underhåll eller uppdateringar och utan ansvar för driften hos er (se artikel 7 och 8 i EUPL,
 om garanti och ansvar). Varje kommun ansvarar själv för sin installation, sin
 informationssäkerhet och sin konsekvensbedömning (DPIA). Läs [BESLUT.md](BESLUT.md) och
-[SAKERHET.md](SAKERHET.md) innan ni börjar. Frågor och förslag tar vi gärna emot som GitHub
-Issues, men vi lovar inte att svara.
+[SAKERHET.md](SAKERHET.md) innan ni börjar.
+
+Frågor, erfarenheter och förslag tar vi gärna emot på
+[Dela Digitalt](https://deladigitalt.se/delameddig?visakort=4076), offentliga sektorns
+mötesplats för att dela digitalt utvecklingsarbete, och som GitHub Issues här i repot. Vi lovar
+inte att svara.
 
 ## Vad den gör
 

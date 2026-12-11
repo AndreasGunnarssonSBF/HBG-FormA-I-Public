@@ -3,6 +3,11 @@
 Varje version som publiceras här får en post: vad som är nytt, vad som ändrats, vad den som
 uppdaterar måste göra. Säkerhetsrättningar märks **Säkerhet**.
 
+## 1.0.4 – kontaktväg
+
+- `README.md`: frågor och förslag tas emot på Dela Digitalt och som GitHub Issues. Ingen
+  ändring i koden; den som redan har installerat behöver inte göra något.
+
 ## 1.0.3 – nyheter från kodbasen
 
 - **Inga åtaganden:** koden delas i befintligt skick under EUPL-1.2, utan support, utan garanti

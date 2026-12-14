@@ -66,7 +66,7 @@ services:
   traefik:
     # Kodgenomgången 2026-11-21 (F-DRI-02): kom inte upp själv efter omstart av värden.
     restart: unless-stopped
-    image: traefik:v3.7.21@sha256:8771d62653c04d3de87c50268eae1a37506c4b3e70fa7a16cd2bfb5e45c38ee3
+    image: traefik:v3.8.1@sha256:e7db1d52872c35deece0a5094549bd49ff8f63f940b88b92b9fc6a48a80c729a
     environment:
       # Docker 29.x kräver Docker-API >= 1.40. Traefik v3.5 bundlar en nyare
       # Docker-klient som förhandlar rätt (v3.1 fastnade på 1.24 -> inga routrar).
